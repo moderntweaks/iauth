@@ -12,7 +12,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # The iOS binaries are cross-compiled; Intel has the same Xcode 26.6 SDK
+    # and avoids the hosted macOS arm64 runner capacity queue.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode
