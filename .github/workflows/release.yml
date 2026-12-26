@@ -3,7 +3,7 @@ name: Build Carryseed packages
 
 on:
   push:
-    branches: [main, 'carryseed/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
