@@ -12,6 +12,7 @@
 #include "iauth_root.h"
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -46,14 +47,13 @@ void xpc_connection_resume(void *connection);
 void xpc_release(void *object);
 }
 
-static bool g_proc_checked = false;
+static pthread_once_t g_proc_once = PTHREAD_ONCE_INIT;
 static bool g_kc_remap_enabled = false;
 static bool g_fp_guard_enabled = false;
 static __thread int t_in_sec_item = 0;
 static __thread int t_in_fp_xpc = 0;
 
-static void check_proc_once(void) {
-  if (g_proc_checked) return;
+static void classify_proc(void) {
   const char *p = getprogname();
   static const char *const kKcProcs[] = {
       "akd", "accountsd", "appleaccountd", "cdpd", "cloudd", "apsd",
@@ -80,7 +80,10 @@ static void check_proc_once(void) {
       }
     }
   }
-  g_proc_checked = true;
+}
+
+static void check_proc_once(void) {
+  pthread_once(&g_proc_once, classify_proc);
 }
 
 static bool is_fairplay_service_name(const char *name) {

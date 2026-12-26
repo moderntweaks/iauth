@@ -14,6 +14,7 @@
 
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
+#include "iauth_log.h"
 #include "iauth_root.h"
 
 #include "assets/dyld_export.h"
@@ -96,8 +97,7 @@ int64_t monotonic_ms() {
 void log_open() {
   pthread_mutex_lock(&g_log_mu);
   if (!g_log_fp) {
-    g_log_fp = fopen(kLogPath.c_str(), "a");
-    if (g_log_fp) chmod(kLogPath.c_str(), 0600);
+    g_log_fp = iauth_open_log(kLogPath.c_str());
   }
   pthread_mutex_unlock(&g_log_mu);
 }
@@ -124,8 +124,7 @@ void logf(const char* fmt, ...) {
     if (ftell(g_log_fp) >= kLogMaxBytes) {
       fclose(g_log_fp);
       rename(kLogPath.c_str(), kLogBackupPath.c_str());
-      g_log_fp = fopen(kLogPath.c_str(), "a");
-      if (g_log_fp) chmod(kLogPath.c_str(), 0600);
+      g_log_fp = iauth_open_log(kLogPath.c_str());
     }
     if (g_log_fp) {
       fputs(line, g_log_fp);
@@ -299,7 +298,6 @@ class IosUrlSessionHttpClient final : public http::Client {
       }
 
       if (reqErr) {
-        const char* desc = reqErr.localizedDescription.UTF8String ?: "NSURLSession error";
         std::string flavor = "other";
         if ([reqErr.domain isEqualToString:NSURLErrorDomain]) {
           if (reqErr.code == NSURLErrorTimedOut) flavor = "timeout";
@@ -307,7 +305,7 @@ class IosUrlSessionHttpClient final : public http::Client {
                    reqErr.code == NSURLErrorCannotConnectToHost)
             flavor = "eof";
         }
-        throw http::network_error(desc, flavor);
+        throw http::network_error("NSURLSession error code=" + std::to_string(reqErr.code), flavor);
       }
 
       http::Response out;

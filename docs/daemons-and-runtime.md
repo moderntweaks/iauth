@@ -40,9 +40,11 @@ CLI flags supported by `idroid-nacd`:
 | `/var/jb/var/db/idroid-auth/storefront.txt` | Optional storefront override when signed out (default: `143465-19,29`). |
 | `/var/jb/var/db/idroid-auth/auth_native_mode.txt` | Optional `/auth/v1/native` rewrite mode override: `mac-fast` (default), `fast`, `itunes-ua`, or `off`. |
 | `/var/jb/var/db/idroid-auth/AppleAccount_26A434` | On-demand extracted & SHA-256-verified macOS 27.0.1 (`26A434`) `AppleAccount` Mach-O (`4,771,992 B`, never bundled in `.deb`). |
-| `/var/jb/tmp/anisetted.log` (rotates to `.log.1` at 512 KB) | `idroid-anisetted` operational log (zero PII). |
-| `/var/jb/tmp/nacd.log` (rotates to `.log.1` at 512 KB) | `idroid-nacd` operational log (zero PII). |
-| `/var/jb/tmp/auth-compat.log` (rotates to `.log.1` at 512 KB) | `AuthCompat.dylib` trace log across hooked processes (zero PII: never logs emails, passwords, raw cookies, or tokens). |
+| `/var/jb/tmp/anisetted.log` (rotates to `.log.1` at 512 KB) | `idroid-anisetted` operational log. |
+| `/var/jb/tmp/nacd.log` (rotates to `.log.1` at 512 KB) | `idroid-nacd` operational log. |
+| `/var/jb/tmp/auth-compat.log` (rotates to `.log.1` at 512 KB) | `AuthCompat.dylib` trace log across hooked processes. |
+
+The current package avoids logging raw credentials, tokens, DSIDs, device GUIDs, and response or dialog text in these logs. Files are opened without following symlinks and restricted to mode `0600`. Logs can still contain operational metadata, such as endpoint paths and error codes, so inspect them locally before sharing. Logs left by versions before `0.4.3+carryseed3` may contain raw identifiers or error descriptions; upgrading does not erase those older files or their rotated copies.
 | `/var/jb/tmp/.run-auth-selftest` | Touching this file before boot triggers `idroid-auth-selftest` 12s after `idroid-anisetted` starts (writes `/var/jb/tmp/auth-selftest.log`). |
 
 ## Optional Fallback: macOS Loopback NAC Relay
