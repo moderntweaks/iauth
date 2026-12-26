@@ -18,16 +18,25 @@ if [ -z "$VERSION" ]; then
   echo "error: failed to read Version from $DIR/DEBIAN/control" >&2
   exit 1
 fi
-OUT="$DIR/out"
+SCHEME="${SCHEME:-rootless}"
+OUT="$DIR/out/$SCHEME"
 STAGE="$OUT/stage"
 CTRL="$OUT/control"
-DEB="$OUT/dev.idroid.ext.appleauth_${VERSION}_iphoneos-arm64.deb"
+case "$SCHEME" in
+  rootless) PKGROOT=var/jb; ARCH=iphoneos-arm64 ;;
+  roothide) PKGROOT=.; ARCH=iphoneos-arm64e ;;
+  *) echo "error: SCHEME must be rootless or roothide" >&2; exit 1 ;;
+esac
+PKGDIR="$STAGE/$PKGROOT"
+LIBDIR="$PKGDIR/usr/lib/carryseed-auth"
+BINDIR="$PKGDIR/usr/libexec"
+DEB="$OUT/dev.carryseed.appleauth_${VERSION}_${ARCH}.deb"
 
 # Ensure MbedTLS + apple-auth static libs are built
 "$DIR/build_deps.sh"
 
 rm -rf "$OUT"
-mkdir -p "$STAGE/var/jb/usr/libexec" "$STAGE/var/jb/usr/lib/TweakInject" "$CTRL"
+mkdir -p "$BINDIR" "$LIBDIR" "$PKGDIR/Library/LaunchDaemons" "$CTRL"
 
 echo "==> Compiling idroid-anisetted (v$VERSION, ios$IOS_MIN_VER)..."
 xcrun -sdk iphoneos clang++ \
@@ -42,8 +51,8 @@ xcrun -sdk iphoneos clang++ \
   "$DIR/build/deps/lib/libapple_auth.a" \
   "$DIR/build/deps/lib/libmbedx509.a" \
   "$DIR/build/deps/lib/libmbedcrypto.a" \
-  -o "$STAGE/var/jb/usr/libexec/idroid-anisetted"
-codesign -f -s - "$STAGE/var/jb/usr/libexec/idroid-anisetted"
+  -o "$BINDIR/idroid-anisetted"
+codesign -f -s - "$BINDIR/idroid-anisetted"
 
 echo "==> Compiling idroid-nacd (v$VERSION, arm64 non-PAC ios$IOS_MIN_VER for Unicorn ARM64 W^X JIT)..."
 xcrun -sdk iphoneos clang++ \
@@ -56,29 +65,29 @@ xcrun -sdk iphoneos clang++ \
   "$DIR/src/idroid_nacd.mm" \
   "$DIR/build/deps/lib/libipa_nac_ios.a" \
   "$DIR/build/deps/lib/libunicorn_arm64.a" \
-  -o "$STAGE/var/jb/usr/libexec/idroid-nacd"
-codesign -f -s - "$STAGE/var/jb/usr/libexec/idroid-nacd"
+  -o "$BINDIR/idroid-nacd"
+codesign -f -s - "$BINDIR/idroid-nacd"
 
-echo "==> Compiling TweakInject.dylib..."
+echo "==> Compiling CarryseedAuth.dylib..."
 xcrun -sdk iphoneos clang++ \
   -arch arm64e -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
   -dynamiclib -std=c++20 -O2 -Wall -Wextra \
-  -install_name /var/jb/usr/lib/TweakInject.dylib \
+  -install_name @loader_path/CarryseedAuth.dylib \
   -framework CoreFoundation -framework Security \
   "$DIR/src/tweak_inject.mm" \
-  -o "$STAGE/var/jb/usr/lib/TweakInject.dylib"
-codesign -f -s - "$STAGE/var/jb/usr/lib/TweakInject.dylib"
+  -o "$LIBDIR/CarryseedAuth.dylib"
+codesign -f -s - "$LIBDIR/CarryseedAuth.dylib"
 
 echo "==> Compiling AuthCompat.dylib (v$VERSION)..."
 xcrun -sdk iphoneos clang++ \
   -arch arm64e -miphoneos-version-min="$IOS_MIN_VER" -isysroot "$SDK" \
   -dynamiclib -std=c++20 -O2 -fobjc-arc -Wall -Wextra \
   -DIDROID_PKG_VERSION="\"$VERSION\"" \
-  -install_name /var/jb/usr/lib/TweakInject/AuthCompat.dylib \
+  -install_name @loader_path/AuthCompat.dylib \
   -framework Foundation -framework Security \
   "$DIR/src/auth_compat.mm" \
-  -o "$STAGE/var/jb/usr/lib/TweakInject/AuthCompat.dylib"
-codesign -f -s - "$STAGE/var/jb/usr/lib/TweakInject/AuthCompat.dylib"
+  -o "$LIBDIR/AuthCompat.dylib"
+codesign -f -s - "$LIBDIR/AuthCompat.dylib"
 
 echo "==> Compiling idroid-auth-selftest..."
 xcrun -sdk iphoneos clang \
@@ -86,27 +95,26 @@ xcrun -sdk iphoneos clang \
   -fobjc-arc -O2 -Wall -Wextra \
   -framework Foundation \
   "$DIR/src/selftest.m" \
-  -o "$STAGE/var/jb/usr/libexec/idroid-auth-selftest"
-codesign -f -s - --entitlements "$DIR/selftest.entitlements" "$STAGE/var/jb/usr/libexec/idroid-auth-selftest"
+  -o "$BINDIR/idroid-auth-selftest"
+codesign -f -s - --entitlements "$DIR/selftest.entitlements" "$BINDIR/idroid-auth-selftest"
 
-# Copy LaunchDaemon + TweakInject filter plist
-cp -R "$DIR/pkg/var" "$STAGE/"
+# Carryseed expands @JBROOT@ when loading package daemons.
+# Keep ElleKit's TweakInject paths unclaimed.
+cp "$DIR/pkg/var/jb/Library/LaunchDaemons/"*.plist "$PKGDIR/Library/LaunchDaemons/"
 find "$STAGE" -type d -exec chmod 0755 {} +
-find "$STAGE/var/jb/Library" -type f -exec chmod 0644 {} +
-chmod 0644 "$STAGE/var/jb/usr/lib/TweakInject/AuthCompat.plist"
+find "$PKGDIR/Library" -type f -exec chmod 0644 {} +
 chmod 0755 \
-  "$STAGE/var/jb/usr/libexec/idroid-anisetted" \
-  "$STAGE/var/jb/usr/libexec/idroid-nacd" \
-  "$STAGE/var/jb/usr/libexec/idroid-auth-selftest" \
-  "$STAGE/var/jb/usr/lib/TweakInject.dylib" \
-  "$STAGE/var/jb/usr/lib/TweakInject/AuthCompat.dylib"
+  "$BINDIR/idroid-anisetted" \
+  "$BINDIR/idroid-nacd" \
+  "$BINDIR/idroid-auth-selftest" \
+  "$LIBDIR/CarryseedAuth.dylib" \
+  "$LIBDIR/AuthCompat.dylib"
 
 plutil -lint \
-  "$STAGE/var/jb/Library/LaunchDaemons/dev.idroid.ext.anisetted.plist" \
-  "$STAGE/var/jb/Library/LaunchDaemons/dev.idroid.ext.nacd.plist" \
-  "$STAGE/var/jb/usr/lib/TweakInject/AuthCompat.plist"
+  "$PKGDIR/Library/LaunchDaemons/dev.idroid.ext.anisetted.plist" \
+  "$PKGDIR/Library/LaunchDaemons/dev.idroid.ext.nacd.plist"
 
-cp "$DIR/DEBIAN/control" "$CTRL/control"
+sed "s/^Architecture:.*/Architecture: $ARCH/" "$DIR/DEBIAN/control" > "$CTRL/control"
 chmod 0644 "$CTRL/control"
 
 COPYFILE_DISABLE=1 tar --format=ustar --no-xattrs --uid=0 --gid=0 --uname=root --gname=wheel \

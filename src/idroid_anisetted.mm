@@ -5,6 +5,7 @@
 // MbedTLS 3.6.2 and uses native NSURLSession for HTTPS transport to Apple.
 
 #import <Foundation/Foundation.h>
+#include "iauth_root.h"
 
 #include <apple_auth/core.hpp>
 #include <apple_auth/store_core.hpp>
@@ -40,9 +41,9 @@ namespace {
 #endif
 
 constexpr uint16_t kDefaultPort = 6969;
-constexpr const char* kDefaultStateDir = "/var/jb/var/db/idroid-auth";
-constexpr const char* kLogPath = "/var/jb/tmp/anisetted.log";
-constexpr const char* kLogBackupPath = "/var/jb/tmp/anisetted.log.1";
+const std::string kDefaultStateDir = iauth::path("/var/db/idroid-auth");
+const std::string kLogPath = iauth::path("/tmp/anisetted.log");
+const std::string kLogBackupPath = iauth::path("/tmp/anisetted.log.1");
 constexpr long kLogMaxBytes = 512 * 1024;
 constexpr const char* kProfileFilename = "adi.pb";
 constexpr int kIdentitySchemaVersion = 2;
@@ -69,8 +70,8 @@ std::atomic<bool> g_stop{false};
 void log_open() {
   std::lock_guard<std::mutex> lk(g_log_mu);
   if (!g_log_fp) {
-    g_log_fp = fopen(kLogPath, "a");
-    if (g_log_fp) chmod(kLogPath, 0644);
+    g_log_fp = fopen(kLogPath.c_str(), "a");
+    if (g_log_fp) chmod(kLogPath.c_str(), 0644);
   }
 }
 
@@ -96,9 +97,9 @@ void logf(const char* fmt, ...) {
     long pos = ftell(g_log_fp);
     if (pos >= kLogMaxBytes) {
       fclose(g_log_fp);
-      rename(kLogPath, kLogBackupPath);
-      g_log_fp = fopen(kLogPath, "a");
-      if (g_log_fp) chmod(kLogPath, 0644);
+      rename(kLogPath.c_str(), kLogBackupPath.c_str());
+      g_log_fp = fopen(kLogPath.c_str(), "a");
+      if (g_log_fp) chmod(kLogPath.c_str(), 0644);
     }
   }
   if (g_log_fp) {
@@ -299,8 +300,8 @@ class AuthState {
   explicit AuthState(std::string dir) : state_dir_(std::move(dir)) {}
 
   bool init() {
-    mkdir("/var/jb/var", 0755);
-    mkdir("/var/jb/var/db", 0755);
+    mkdir(iauth::path("/var").c_str(), 0755);
+    mkdir(iauth::path("/var/db").c_str(), 0755);
     mkdir(state_dir_.c_str(), 0755);
     chmod(state_dir_.c_str(), 0755);
     std::lock_guard<std::mutex> lk(mu_);
@@ -1468,14 +1469,14 @@ int main(int argc, char** argv) {
     }
     logf("READY  listening on http://127.0.0.1:%u", port);
 
-    if (access("/var/jb/tmp/.run-auth-selftest", F_OK) == 0 &&
-        access("/var/jb/usr/libexec/idroid-auth-selftest", X_OK) == 0) {
+    if (access(iauth::path("/tmp/.run-auth-selftest").c_str(), F_OK) == 0 &&
+        access(iauth::path("/usr/libexec/idroid-auth-selftest").c_str(), X_OK) == 0) {
       pthread_t st_th;
       if (pthread_create(&st_th, nullptr, [](void*) -> void* {
             sleep(12);
             pid_t pid = fork();
             if (pid == 0) {
-              execl("/var/jb/usr/libexec/idroid-auth-selftest", "idroid-auth-selftest", nullptr);
+              execl(iauth::path("/usr/libexec/idroid-auth-selftest").c_str(), "idroid-auth-selftest", nullptr);
               _exit(127);
             }
             return nullptr;

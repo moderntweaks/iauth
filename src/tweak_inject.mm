@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Lightweight rootless TweakInject.dylib loader + process-scoped DYLD_INTERPOSE:
+// Carryseed auth loader + process-scoped DYLD_INTERPOSE:
 //   1. Keychain akpu/SecAccessControl -> cku remap (auth & store processes)
 //   2. FairPlay Mach/XPC lookup short-circuit (store processes, since fairplayd.H2 is disabled)
 //
@@ -9,7 +9,7 @@
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <Security/Security.h>
-#include <dirent.h>
+#include "iauth_root.h"
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdbool.h>
@@ -193,96 +193,11 @@ DYLD_INTERPOSE(hook_bootstrap_look_up, bootstrap_look_up);
 DYLD_INTERPOSE(hook_bootstrap_look_up2, bootstrap_look_up2);
 DYLD_INTERPOSE(hook_xpc_create_mach, idroid_orig_xpc_create_mach);
 
-// --- Rootless TweakInject plugin loader ---
-
-static bool cfarray_contains_cstr(CFArrayRef arr, const char *want) {
-  if (!arr || CFGetTypeID(arr) != CFArrayGetTypeID() || !want || !want[0]) return false;
-  CFStringRef ws = CFStringCreateWithCString(kCFAllocatorDefault, want, kCFStringEncodingUTF8);
-  if (!ws) return false;
-  CFIndex n = CFArrayGetCount(arr);
-  bool found = false;
-  for (CFIndex i = 0; i < n; ++i) {
-    CFTypeRef item = CFArrayGetValueAtIndex(arr, i);
-    if (item && CFGetTypeID(item) == CFStringGetTypeID() && CFEqual(item, ws)) {
-      found = true;
-      break;
-    }
-  }
-  CFRelease(ws);
-  return found;
-}
-
-static bool filter_matches_plist(const char *plist_path, const char *prog, const char *bundle_id) {
-  int fd = open(plist_path, O_RDONLY);
-  if (fd < 0) return false;
-  struct stat st;
-  if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 262144) {
-    close(fd);
-    return false;
-  }
-  void *buf = malloc((size_t)st.st_size);
-  if (!buf) {
-    close(fd);
-    return false;
-  }
-  ssize_t nr = read(fd, buf, (size_t)st.st_size);
-  close(fd);
-  if (nr != st.st_size) {
-    free(buf);
-    return false;
-  }
-  CFDataRef data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, (const UInt8 *)buf, nr, kCFAllocatorNull);
-  CFPropertyListRef pl = data ? CFPropertyListCreateWithData(kCFAllocatorDefault, data, kCFPropertyListImmutable, NULL, NULL) : NULL;
-  if (data) CFRelease(data);
-  free(buf);
-  if (!pl || CFGetTypeID(pl) != CFDictionaryGetTypeID()) {
-    if (pl) CFRelease(pl);
-    return false;
-  }
-  bool matched = false;
-  CFDictionaryRef filter = (CFDictionaryRef)CFDictionaryGetValue((CFDictionaryRef)pl, CFSTR("Filter"));
-  if (filter && CFGetTypeID(filter) == CFDictionaryGetTypeID()) {
-    CFArrayRef exes = (CFArrayRef)CFDictionaryGetValue(filter, CFSTR("Executables"));
-    CFArrayRef bundles = (CFArrayRef)CFDictionaryGetValue(filter, CFSTR("Bundles"));
-    if (cfarray_contains_cstr(exes, prog) || cfarray_contains_cstr(bundles, bundle_id)) {
-      matched = true;
-    }
-  }
-  CFRelease(pl);
-  return matched;
-}
-
 __attribute__((constructor))
-static void tweakinject_loader_init(void) {
+static void carryseed_auth_loader_init(void) {
   const char *prog = getprogname();
   if (!prog || strcmp(prog, "launchd") == 0 || strncmp(prog, "idroid-", 7) == 0) return;
-
-  char bid_buf[256] = {0};
-  CFBundleRef main_bundle = CFBundleGetMainBundle();
-  if (main_bundle) {
-    CFStringRef bid = CFBundleGetIdentifier(main_bundle);
-    if (bid) CFStringGetCString(bid, bid_buf, sizeof(bid_buf), kCFStringEncodingUTF8);
-  }
-
-  static const char *const kDir = "/var/jb/usr/lib/TweakInject";
-  DIR *d = opendir(kDir);
-  if (!d) return;
-  struct dirent *ent;
-  while ((ent = readdir(d)) != NULL) {
-    size_t nlen = strlen(ent->d_name);
-    if (nlen <= 6 || strcmp(ent->d_name + nlen - 6, ".plist") != 0) continue;
-    char ppath[512], dpath[512];
-    snprintf(ppath, sizeof(ppath), "%s/%s", kDir, ent->d_name);
-    if (!filter_matches_plist(ppath, prog, bid_buf)) continue;
-    char stem[256];
-    size_t slen = nlen - 6;
-    if (slen >= sizeof(stem)) continue;
-    memcpy(stem, ent->d_name, slen);
-    stem[slen] = '\0';
-    snprintf(dpath, sizeof(dpath), "%s/%s.dylib", kDir, stem);
-    if (access(dpath, R_OK) == 0) {
-      (void)dlopen(dpath, RTLD_NOW | RTLD_GLOBAL);
-    }
-  }
-  closedir(d);
+  char dpath[1200];
+  iauth_path(dpath, sizeof dpath, "/usr/lib/carryseed-auth/AuthCompat.dylib");
+  (void)dlopen(dpath, RTLD_NOW | RTLD_GLOBAL);
 }

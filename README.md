@@ -1,121 +1,37 @@
-# Apple Account, iCloud & App Store Compatibility for iDroid
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# Apple Account compatibility for Carryseed
 
-`dev.idroid.ext.appleauth` is an add-on rootless `.deb` package for **iDroid** (`iOS 27.2.1` on arm64 Android) that enables standalone Apple Account, iCloud, and App Store support directly on device—with no tethered Mac required.
+This is the Carryseed fork of [tiann/iauth](https://github.com/tiann/iauth), based on upstream 0.4.3. It builds separate rootless (`iphoneos-arm64`) and RootHide (`iphoneos-arm64e`) packages for Carryseed. The first target is the iPhone Duo (`iPhone19,4`, iOS 27.2.1 / `24B91034`). Upstream's iDroid results on `iPhone14,7` do not establish that account login or App Store transactions work on the Duo; those require live validation.
 
----
+The package contains two local services (`idroid-anisetted` and `idroid-nacd`) and a process-scoped compatibility library. It contains no Apple binaries. The NAC service fetches and verifies the macOS `AppleAccount` component on the user's device when needed. Account credentials and tokens must not enter logs.
 
-## Features
+## Build
 
-- **Apple Account & iCloud Sign-In (with 2FA)**: Sign in to your Apple Account in **Settings** directly on the device, including two-factor authentication and standalone on-device iCloud qualification.
-- **Clean Sign-Out**: Sign out from **Settings → Apple Account** cleanly without hanging on unavailable hardware services.
-- **App Store Browsing & Search**: Browse the App Store, search apps, view app icons, ratings, and account entitlements.
-- **App Purchase, Download & Installation**: Acquire and install free or purchased **Apple Silicon Mac-compatible** universal `.ipa` apps directly from the App Store.
-- **Standalone & Privacy-Minded**:
-  - Works completely on device after initial setup—no Mac relay needed.
-  - Bundles **zero** Apple binaries (required macOS `AppleAccount` components are fetched on demand directly from Apple's official CDN and SHA-256 verified on device).
-  - Never logs account emails, passwords, raw cookies, or auth tokens.
-
-### Known Limitations
-
-- **Launching App Store DRM Apps (`cryptid=1`)**: App Store apps encrypted with FairPlay DRM can be downloaded and installed, but **cannot be launched** on iDroid. FairPlay DRM decryption / bypasses are intentionally out of scope. Unencrypted IPAs (`cryptid=0`) launch normally.
-- **iOS-Only Apps Opted Out of Apple Silicon Mac**: Some iOS apps whose publishers disabled Apple Silicon Mac availability (for example, WeChat, QQMail, or Xiaohongshu) will report *"App Not Compatible"* when downloaded from the App Store.
-
----
-
-## Requirements
-
-- **iDroid** running `iOS 27.2.1` (`24B156`, `iPhone14,7`) on an arm64 Android device with rootless `/var/jb` support (Sileo / `dpkg`).
-- Internet access on the device (the first iCloud sign-in downloads ~55 MB from Apple's official CDN once to initialize on-device qualification and caches it locally).
-
----
-
-## Installation
-
-### Option 1: Install via Sileo Repository (Recommended)
-
-1. Open **Sileo** inside iDroid → **Sources** → **`+`** and add:
-   ```text
-   https://iauth.cc/
-   ```
-   *(Or open that URL in Safari and tap **Add to Sileo**.)*
-2. Search for **iDroid Apple Auth** (`dev.idroid.ext.appleauth`) and tap **Get** → **Confirm**.
-3. **Restart iDroid** so the background services and compatibility hooks start cleanly.
-
-### Option 2: Install a `.deb` Package Manually
-
-1. Download the latest `dev.idroid.ext.appleauth_<version>_iphoneos-arm64.deb` from [GitHub Releases](https://github.com/tiann/iauth/releases) (or build it from source—see Option 3).
-2. Install it inside iDroid using **Sileo** or `dpkg -i`:
-   ```sh
-   dpkg -i /path/to/dev.idroid.ext.appleauth_<version>_iphoneos-arm64.deb
-   ```
-3. **Restart iDroid**.
-
-### Option 3: Build from Source & Deploy via `adb`
-
-Requires macOS with Xcode iOS SDK, `cmake`, `git`, `curl`, `python3`, and `adb`:
+Requires macOS, the iOS 27 SDK, `cmake`, `ninja`, `git`, `curl`, and Python 3. The build pins third-party sources in `fetch_deps.sh`; keep their notices and licenses.
 
 ```sh
-# Build the .deb package (automatically fetches verified dependencies)
-./build.sh
-
-# Build and deploy directly to a connected Android device running iDroid
-ANDROID_SERIAL=<device-serial> ./deploy.sh --build
+SCHEME=rootless ./build.sh
+SCHEME=roothide ./build.sh
 ```
 
-The built package is output to `out/dev.idroid.ext.appleauth_<version>_iphoneos-arm64.deb`.
+The packages are written under `out/rootless/` and `out/roothide/`. RootHide's NAC executable remains pure `arm64` for Unicorn; its other executables and dylibs are `arm64e`. Package architecture denotes the bootstrap scheme, not every Mach-O slice.
 
----
+## Install on Carryseed
 
-## How to Use
+Use a Carryseed build containing the matching authentication job and injection support. Turn on rootless or RootHide packages for the device and **Develop on this device**. For RootHide, the ordinary tweak app selection does not govern the authentication services. Then run:
 
-### 1. Sign In to Your Apple Account & iCloud
+```sh
+SCHEME=rootless DEVICE='iPhone Duo' ./deploy.sh --build
+# Or, on a device with RootHide packages:
+SCHEME=roothide DEVICE='iPhone Duo' ./deploy.sh --build
+```
 
-1. Restart iDroid after installation and open **Settings**.
-2. Tap **Sign in to your iPhone** and enter your Apple Account credentials.
-3. Complete the **Two-Factor Authentication (2FA)** prompt when asked.
-4. **First-time iCloud login note**: On the very first iCloud sign-in, the on-device qualification service automatically downloads and caches ~55 MB from Apple's official CDN (typically ~30 seconds). Subsequent sign-ins use the local cache and complete in under a second.
+`deploy.sh` uses `carryseed tweak install` and restarts that device. The package's daemons and system-process compatibility code become active on the next iOS boot. To uninstall, remove `dev.carryseed.appleauth` with the device's package manager and restart iOS; the launchd jobs return to Carryseed's usual pruned state.
 
-### 2. Browse & Install Apps from the App Store
+Rootless files live under `/var/jb`. RootHide files live under its random jbroot; the library locates that root from its own image. Both schemes use a separate `usr/lib/carryseed-auth` directory and never claim ElleKit's `TweakInject.dylib`. Carryseed expands `@JBROOT@` in the package's LaunchDaemon jobs before loading them.
 
-1. Open the **App Store** (either while signed in or after signing in through App Store account settings).
-2. Browse, search, and tap **Get** / **Install** on supported apps.
-3. Enter your Apple Account password when prompted to authorize the download.
+## Validation status
 
-### 3. Sign Out
+Both package formats, Mach-O signatures and architectures have been checked on macOS. On a rootless iPhone Duo, the package installed, survived a cold boot, started both local daemons, and loaded compatibility hooks in account and store processes. The anisette health endpoint reported ready; the NAC engine and session initialize on demand. Apple Account login, iCloud, App Store transactions, and the RootHide runtime path remain unverified. Use a test Apple Account for early validation. Encrypted App Store apps remain unsupported by Carryseed.
 
-Open **Settings → [Your Name] → Sign Out** as usual.
-
-### 4. Optional: Change Default Signed-Out Storefront
-
-When signed out of the App Store, the default storefront is `143465-19,29`. To use a different storefront code, write it to `/var/jb/var/db/idroid-auth/storefront.txt` inside the iOS guest (for example, `143441-1,29` for the US storefront) and relaunch the App Store.
-
----
-
-## Troubleshooting & Uninstall
-
-- **Check service logs** (inside the iOS guest; all logs rotate at 512 KB and contain no PII):
-  - `/var/jb/tmp/anisetted.log` — Apple Account & App Store signing daemon
-  - `/var/jb/tmp/nacd.log` — On-device iCloud qualification daemon
-  - `/var/jb/tmp/auth-compat.log` — Compatibility layer trace log
-- **Run built-in self-test**: Create `/var/jb/tmp/.run-auth-selftest` before booting iDroid; after startup, inspect `/var/jb/tmp/auth-selftest.log`.
-- **Reset local auth state**: Remove files under `/var/jb/var/db/idroid-auth/` and restart iDroid to reprovision a fresh device identity.
-- **Uninstall**: Remove `dev.idroid.ext.appleauth` via **Sileo** or `dpkg -r dev.idroid.ext.appleauth`, then restart iDroid.
-
----
-
-## Technical Documentation
-
-For architecture diagrams, internal compatibility mechanisms, local HTTP daemon APIs, build details, and developer notes, see `docs/`:
-
-- [Architecture & Components](docs/architecture.md)
-- [How Compatibility Works & Known Boundaries](docs/compatibility.md)
-- [Local Daemon HTTP APIs, Runtime State & Diagnostics](docs/daemons-and-runtime.md)
-- [Building & Deploying](docs/building-and-deploying.md)
-
-For AI coding agents working in this repository, see [AGENTS.md](AGENTS.md).
-
----
-
-## License
-
-Licensed under [GPL-3.0-or-later](LICENSE). See [docs/architecture.md](docs/architecture.md#repository--license-hygiene) for third-party dependency licenses and repository hygiene details.
+For the inherited implementation and its iDroid results, read [architecture](docs/architecture.md), [compatibility](docs/compatibility.md), and [runtime diagnostics](docs/daemons-and-runtime.md). The fork preserves upstream copyright and GPL-3.0-or-later licensing.

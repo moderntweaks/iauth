@@ -14,6 +14,7 @@
 
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
+#include "iauth_root.h"
 
 #include "assets/dyld_export.h"
 #include "assets/sap_archive.h"
@@ -67,9 +68,9 @@ using namespace ipa;
 #endif
 
 constexpr uint16_t kDefaultPort = 19836;
-constexpr const char* kDefaultStateDir = "/var/jb/var/db/idroid-auth";
-constexpr const char* kLogPath = "/var/jb/tmp/nacd.log";
-constexpr const char* kLogBackupPath = "/var/jb/tmp/nacd.log.1";
+const std::string kDefaultStateDir = iauth::path("/var/db/idroid-auth");
+const std::string kLogPath = iauth::path("/tmp/nacd.log");
+const std::string kLogBackupPath = iauth::path("/tmp/nacd.log.1");
 constexpr long kLogMaxBytes = 512 * 1024;
 constexpr int64_t kSessionTtlMs = 540LL * 1000LL;  // 9 minutes
 
@@ -95,8 +96,8 @@ int64_t monotonic_ms() {
 void log_open() {
   pthread_mutex_lock(&g_log_mu);
   if (!g_log_fp) {
-    g_log_fp = fopen(kLogPath, "a");
-    if (g_log_fp) chmod(kLogPath, 0644);
+    g_log_fp = fopen(kLogPath.c_str(), "a");
+    if (g_log_fp) chmod(kLogPath.c_str(), 0644);
   }
   pthread_mutex_unlock(&g_log_mu);
 }
@@ -122,9 +123,9 @@ void logf(const char* fmt, ...) {
   if (g_log_fp) {
     if (ftell(g_log_fp) >= kLogMaxBytes) {
       fclose(g_log_fp);
-      rename(kLogPath, kLogBackupPath);
-      g_log_fp = fopen(kLogPath, "a");
-      if (g_log_fp) chmod(kLogPath, 0644);
+      rename(kLogPath.c_str(), kLogBackupPath.c_str());
+      g_log_fp = fopen(kLogPath.c_str(), "a");
+      if (g_log_fp) chmod(kLogPath.c_str(), 0644);
     }
     if (g_log_fp) {
       fputs(line, g_log_fp);
@@ -1040,8 +1041,8 @@ class NacDaemon {
   }
 
   void init_dirs() {
-    mkdir("/var/jb/var", 0755);
-    mkdir("/var/jb/var/db", 0755);
+    mkdir(iauth::path("/var").c_str(), 0755);
+    mkdir(iauth::path("/var/db").c_str(), 0755);
     mkdir(state_dir_.c_str(), 0755);
     chmod(state_dir_.c_str(), 0755);
   }
