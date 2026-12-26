@@ -127,16 +127,16 @@ void logf(const char* fmt, ...) {
                    tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec,
                    static_cast<int>(tv.tv_usec / 1000), g_proc, getpid(), msg);
   if (n <= 0) return;
-  int fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
+  int fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
   if (fd >= 0) {
     struct stat st{};
     if (fstat(fd, &st) == 0 && st.st_size >= kLogMaxBytes) {
       close(fd);
       rename(kLogPath.c_str(), kLogBackupPath.c_str());
-      fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
+      fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
     }
     if (fd >= 0) {
-      fchmod(fd, 0666);
+      fchmod(fd, 0600);
       (void)write(fd, line, static_cast<size_t>(n));
       close(fd);
     }
@@ -1047,14 +1047,7 @@ static void log_err_brief(const char* tag, BOOL ok, NSError* err) {
   NSError* under = err ? err.userInfo[NSUnderlyingErrorKey] : nil;
   const char* udom = (under && under.domain.UTF8String) ? under.domain.UTF8String : "none";
   long ucode = under ? static_cast<long>(under.code) : 0L;
-  if (err && [err.domain isEqualToString:@"com.apple.accounts"] && code == 17L) {
-    id dbgObj = err.userInfo[NSDebugDescriptionErrorKey];
-    const char* dbg = [dbgObj isKindOfClass:[NSString class]] ? [(NSString*)dbgObj UTF8String] : "none";
-    logf("SignOut %s ok=%d err=%s:%ld under=%s:%ld dbg=%.120s",
-         tag, ok ? 1 : 0, dom, code, udom, ucode, dbg ?: "none");
-  } else {
-    logf("SignOut %s ok=%d err=%s:%ld under=%s:%ld", tag, ok ? 1 : 0, dom, code, udom, ucode);
-  }
+  logf("SignOut %s ok=%d err=%s:%ld under=%s:%ld", tag, ok ? 1 : 0, dom, code, udom, ucode);
 }
 
 static NSString* acct_type_ident(id account) {
@@ -1073,10 +1066,8 @@ static BOOL hook_acd_can_remove(id self, SEL _cmd, id account, id store, NSError
   if (!ok) {
     const char* dom = (localErr && localErr.domain.UTF8String) ? localErr.domain.UTF8String : "none";
     long code = localErr ? static_cast<long>(localErr.code) : 0L;
-    id dbgObj = localErr ? localErr.userInfo[NSDebugDescriptionErrorKey] : nil;
-    const char* dbg = [dbgObj isKindOfClass:[NSString class]] ? [(NSString*)dbgObj UTF8String] : "none";
-    logf("ACDAccountNotifier.canRemoveAccount type=%s ok=0 err=%s:%ld dbg=%.120s",
-         acctType.UTF8String ?: "?", dom, code, dbg ?: "none");
+    logf("ACDAccountNotifier.canRemoveAccount type=%s ok=0 err=%s:%ld",
+         acctType.UTF8String ?: "?", dom, code);
     // On iDroid, missing hardware/daemons (Find My SEP, backupd, etc.) can cause
     // a notification plugin to reject AppleAccount removal with ACErrorDeniedByPlugin (17).
     if ([acctType isEqualToString:@"com.apple.account.AppleAccount"] &&
@@ -1616,7 +1607,6 @@ static id align_aa_token_exchange_req(id reqObj, const char* tag) {
       ? (NSMutableURLRequest*)reqObj
       : [(NSURLRequest*)reqObj mutableCopy];
   if (!mreq) return reqObj;
-  NSString* origCi = [mreq valueForHTTPHeaderField:@"X-MMe-Client-Info"] ?: @"none";
   [mreq setValue:ci forHTTPHeaderField:@"X-MMe-Client-Info"];
   [mreq setValue:did forHTTPHeaderField:@"X-Mme-Device-Id"];
   [mreq setValue:did forHTTPHeaderField:@"Device-UDID"];
@@ -1637,7 +1627,6 @@ static id align_aa_token_exchange_req(id reqObj, const char* tag) {
     authScheme = (sp.location != NSNotFound) ? [auth substringToIndex:sp.location] : @"raw";
   }
   NSString* ct = [mreq valueForHTTPHeaderField:@"Content-Type"] ?: @"none";
-  NSString* ua = [mreq valueForHTTPHeaderField:@"User-Agent"] ?: @"none";
   NSString* bkeys = @"none";
   NSString* uikeys = @"none";
   NSData* bd = mreq.HTTPBody;
@@ -1654,10 +1643,10 @@ static id align_aa_token_exchange_req(id reqObj, const char* tag) {
       }
     }
   }
-  logf("aligned %s %s %s auth=%s(%lu) ct=%s origCi=%.40s ua=%.60s hkeys=[%s] body=%lu bkeys=[%s] uikeys=[%s]",
+  logf("aligned %s %s %s auth=%s(%lu) ct=%s hkeys=[%s] body=%lu bkeys=[%s] uikeys=[%s]",
        tag, mreq.HTTPMethod.UTF8String ?: "?", mreq.URL.path.UTF8String ?: "/",
        authScheme.UTF8String ?: "none", static_cast<unsigned long>(auth.length),
-       ct.UTF8String ?: "none", origCi.UTF8String ?: "none", ua.UTF8String ?: "none",
+       ct.UTF8String ?: "none",
        hkeys.UTF8String ?: "none", static_cast<unsigned long>(bd.length),
        bkeys.UTF8String ?: "none", uikeys.UTF8String ?: "none");
   return mreq;
@@ -2283,26 +2272,10 @@ static id get_ivar_obj(id obj, const char* name) {
 
 static NSString* describe_dialog_request(id req) {
   if (!req) return @"nil";
-  NSString* title = [req respondsToSelector:sel_registerName("title")]
-      ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("title")) : nil;
-  NSString* msg = [req respondsToSelector:sel_registerName("message")]
-      ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("message")) : nil;
   NSArray* btns = [req respondsToSelector:sel_registerName("buttonActions")]
       ? ((id (*)(id, SEL))objc_msgSend)(req, sel_registerName("buttonActions")) : nil;
-  NSMutableArray<NSString*>* bdesc = [NSMutableArray array];
-  if ([btns isKindOfClass:[NSArray class]]) {
-    for (id b in btns) {
-      NSString* bt = [b respondsToSelector:sel_registerName("title")]
-          ? ((id (*)(id, SEL))objc_msgSend)(b, sel_registerName("title")) : nil;
-      NSString* bi = [b respondsToSelector:sel_registerName("identifier")]
-          ? ((id (*)(id, SEL))objc_msgSend)(b, sel_registerName("identifier")) : nil;
-      [bdesc addObject:[NSString stringWithFormat:@"%@(%@)", bt ?: @"?", bi ?: @"?"]];
-    }
-  }
-  return [NSString stringWithFormat:@"title=\"%@\" msg=\"%@\" btns=[%@]",
-          [title isKindOfClass:[NSString class]] ? title : @"none",
-          [msg isKindOfClass:[NSString class]] ? msg : @"none",
-          [bdesc componentsJoinedByString:@","]];
+  return [NSString stringWithFormat:@"buttons=%lu",
+          [btns isKindOfClass:[NSArray class]] ? (unsigned long)btns.count : 0UL];
 }
 
 static NSString* describe_error_brief(id err) {
@@ -2310,11 +2283,9 @@ static NSString* describe_error_brief(id err) {
   NSError* e = (NSError*)err;
   NSDictionary* ui = e.userInfo;
   id sc = ui[@"AMSServerErrorCode"] ?: ui[@"AMSStatusCode"];
-  id desc = ui[@"AMSDescription"] ?: ui[@"NSLocalizedFailureReason"] ?: e.localizedDescription;
-  return [NSString stringWithFormat:@"%@:%ld(sub=%@,%@)",
+  return [NSString stringWithFormat:@"%@:%ld(sub=%ld)",
           e.domain ?: @"?", static_cast<long>(e.code),
-          sc ? [sc description] : @"0",
-          [desc isKindOfClass:[NSString class]] ? (NSString*)desc : @"nil"];
+          [sc respondsToSelector:@selector(integerValue)] ? (long)[sc integerValue] : 0L];
 }
 
 // Observe EVERY buyProduct / purchase protocol response (including intermediate retries/dialogs)
@@ -2345,9 +2316,6 @@ static void hook_purchase_proto_handle(id self, SEL _cmd, id task, id metrics, i
   long statusNum = -9999;
   long errNum = 0;
   NSString* errKey = nil;
-  NSString* custMsg = nil;
-  NSString* dlgSummary = @"none";
-  NSString* actSummary = @"none";
   int itemCnt = 0;
   unsigned long dpLen = 0;
   int sinfCnt = 0;
@@ -2362,32 +2330,6 @@ static void hook_purchase_proto_handle(id self, SEL _cmd, id task, id metrics, i
     id en = pd[@"errorNumber"];
     if ([en respondsToSelector:@selector(integerValue)]) errNum = [en integerValue];
     if ([pd[@"errorMessageKey"] isKindOfClass:[NSString class]]) errKey = pd[@"errorMessageKey"];
-    if ([pd[@"customerMessage"] isKindOfClass:[NSString class]]) custMsg = pd[@"customerMessage"];
-    if ([pd[@"dialog"] isKindOfClass:[NSDictionary class]]) {
-      NSDictionary* dd = (NSDictionary*)pd[@"dialog"];
-      id m = dd[@"message"];
-      id ex = dd[@"explanation"];
-      id okb = dd[@"okButtonString"];
-      id cnb = dd[@"cancelButtonString"];
-      id kind = dd[@"kind"];
-      dlgSummary = [NSString stringWithFormat:@"kind=%@ msg=\"%@\" expl=\"%@\" ok=\"%@\" cancel=\"%@\"",
-                    kind ? [kind description] : @"none",
-                    [m isKindOfClass:[NSString class]] ? m : @"none",
-                    [ex isKindOfClass:[NSString class]] ? ex : @"none",
-                    [okb isKindOfClass:[NSString class]] ? okb : @"none",
-                    [cnb isKindOfClass:[NSString class]] ? cnb : @"none"];
-    }
-    if ([pd[@"action"] isKindOfClass:[NSDictionary class]]) {
-      NSDictionary* ad = (NSDictionary*)pd[@"action"];
-      id ak = ad[@"kind"];
-      id au = ad[@"url"];
-      NSString* auHost = @"none";
-      if ([au isKindOfClass:[NSString class]]) {
-        NSURL* parsed = [NSURL URLWithString:(NSString*)au];
-        auHost = parsed.host ? [NSString stringWithFormat:@"%@%@", parsed.host, parsed.path ?: @""] : @"raw";
-      }
-      actSummary = [NSString stringWithFormat:@"kind=%@ url=%@", ak ? [ak description] : @"none", auHost];
-    }
     NSArray* list = [pd[@"songList"] isKindOfClass:[NSArray class]] ? pd[@"songList"]
                   : ([pd[@"items"] isKindOfClass:[NSArray class]] ? pd[@"items"] : nil);
     if (list) {
@@ -2407,15 +2349,12 @@ static void hook_purchase_proto_handle(id self, SEL _cmd, id task, id metrics, i
       }
     }
   }
-  logf("PurchaseProtoResp host=%s path=%s http=%ld act=%s(len=%lu) setck=[%s] keys=[%s] fail=%ld st=%ld errNo=%ld errKey=%s items=%d dp=%lu sinfs=%d asset=%s action=[%s] msg=\"%s\" dlg=[%s]",
+  logf("PurchaseProtoResp host=%s path=%s http=%ld act=%s(len=%lu) setck=[%s] keys=[%s] fail=%ld st=%ld errNo=%ld errKey=%s items=%d dp=%lu sinfs=%d asset=%s",
        host.UTF8String ?: "?", path.UTF8String ?: "/", httpSt,
        actHdr ? actHdr.UTF8String : "none", actDataLen,
        setCk.UTF8String ?: "none", keys.UTF8String ?: "none",
        failType, statusNum, errNum, errKey ? errKey.UTF8String : "none",
-       itemCnt, dpLen, sinfCnt, assetHost.UTF8String ?: "none",
-       actSummary.UTF8String ?: "none",
-       custMsg ? custMsg.UTF8String : "none",
-       dlgSummary.UTF8String ?: "none");
+       itemCnt, dpLen, sinfCnt, assetHost.UTF8String ?: "none");
 
   if (completion) {
     void (^origComp)(id) = [(void (^)(id))completion copy];
@@ -3513,13 +3452,10 @@ static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
   if (want_store_trace && [effReq isKindOfClass:[NSURLRequest class]]) {
     NSURLRequest* ur = (NSURLRequest*)effReq;
     NSString* ct = [ur valueForHTTPHeaderField:@"Content-Type"] ?: @"none";
-    NSString* ua = [ur valueForHTTPHeaderField:@"User-Agent"] ?: @"none";
     NSString* sigHdr = [ur valueForHTTPHeaderField:@"X-Apple-ActionSignature"];
     NSString* ckNames = cookie_names_only([ur valueForHTTPHeaderField:@"Cookie"]);
     NSString* hkeys = join_key_names(ur.allHTTPHeaderFields);
     NSString* bkeys = @"none";
-    NSString* bguid = @"none";
-    NSString* bpp = @"none";
     const char* bkb = "none";
     NSData* bd = ur.HTTPBody;
     if (bd.length > 0 && bd.length < 262144) {
@@ -3530,18 +3466,14 @@ static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
       if ([parsed isKindOfClass:[NSDictionary class]]) {
         NSDictionary* pd = (NSDictionary*)parsed;
         bkeys = join_key_names(pd);
-        if ([pd[@"guid"] isKindOfClass:[NSString class]]) bguid = pd[@"guid"];
-        if ([pd[@"pricingParameters"] isKindOfClass:[NSString class]]) bpp = pd[@"pricingParameters"];
         if ([pd[@"kbsync"] isKindOfClass:[NSData class]]) bkb = "data";
         else if ([pd[@"kbsync"] isKindOfClass:[NSString class]]) bkb = "str";
       }
     }
-    logf("StoreReq %s %s%s ct=%s sig=%lu guid=%s pp=%s kb=%s ck=[%s] ua=%.80s hkeys=[%s] body=%lu bkeys=[%s]",
+    logf("StoreReq %s %s%s ct=%s sig=%lu kb=%s ck=[%s] hkeys=[%s] body=%lu bkeys=[%s]",
          ur.HTTPMethod.UTF8String ?: "?", host.UTF8String ?: "?", path.UTF8String ?: "/",
          ct.UTF8String ?: "none", static_cast<unsigned long>(sigHdr.length),
-         bguid.UTF8String ?: "none", bpp.UTF8String ?: "none", bkb,
-         ckNames.UTF8String ?: "none",
-         ua.UTF8String ?: "none", hkeys.UTF8String ?: "none",
+         bkb, ckNames.UTF8String ?: "none", hkeys.UTF8String ?: "none",
          static_cast<unsigned long>(bd.length), bkeys.UTF8String ?: "none");
   }
   if ((want_api_tok || want_store_trace) && h2 != nil) {
@@ -3582,9 +3514,7 @@ static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
         int hasDialog = 0;
         int itemCnt = 0;
         unsigned long dpLen = 0;
-        NSString* custMsg = nil;
         NSString* errKey = nil;
-        NSString* dlgTitle = nil;
         NSString* pkeys = @"none";
         unsigned long dlen = 0;
         if (result && [result respondsToSelector:sel_registerName("data")]) {
@@ -3613,11 +3543,7 @@ static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
                 }
                 if ([pd[@"dialog"] isKindOfClass:[NSDictionary class]]) {
                   hasDialog = 1;
-                  NSDictionary* dd = (NSDictionary*)pd[@"dialog"];
-                  id dt = dd[@"explanation"] ?: dd[@"message"] ?: dd[@"title"];
-                  if ([dt isKindOfClass:[NSString class]]) dlgTitle = (NSString*)dt;
                 }
-                if ([pd[@"customerMessage"] isKindOfClass:[NSString class]]) custMsg = pd[@"customerMessage"];
                 NSArray* list = [pd[@"songList"] isKindOfClass:[NSArray class]] ? pd[@"songList"]
                               : ([pd[@"items"] isKindOfClass:[NSArray class]] ? pd[@"items"] : nil);
                 if (list) {
@@ -3636,7 +3562,6 @@ static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
         long errCode = 0;
         long errHttp = 0;
         NSString* errDom = @"nil";
-        NSString* errDesc = @"nil";
         if ([error isKindOfClass:[NSError class]]) {
           NSError* e = (NSError*)error;
           errDom = e.domain ?: @"nil";
@@ -3644,19 +3569,15 @@ static void hook_sess_create(id self, SEL _cmd, id req, unsigned long long sp,
           NSDictionary* ui = e.userInfo;
           id sc = ui[@"AMSStatusCode"];
           if ([sc respondsToSelector:@selector(integerValue)]) errHttp = [sc integerValue];
-          id ed = ui[@"AMSDescription"] ?: ui[@"NSLocalizedFailureReason"] ?: e.localizedDescription;
-          if ([ed isKindOfClass:[NSString class]]) errDesc = (NSString*)ed;
         }
-        logf("StoreResp host=%s path=%s http=%ld bytes=%lu ct=%s setck=[%s] keys=[%s] fail=%ld st=%ld errNo=%ld errKey=%s acct=%d tok=%d clr=%d items=%d dp=%lu dlg=%d act=%s(len=%lu) ra=%s msg=%s dlgTxt=%s err=%s:%ld(http=%ld,%s)",
+        logf("StoreResp host=%s path=%s http=%ld bytes=%lu ct=%s setck=[%s] keys=[%s] fail=%ld st=%ld errNo=%ld errKey=%s acct=%d tok=%d clr=%d items=%d dp=%lu dlg=%d act=%s(len=%lu) ra=%s err=%s:%ld(http=%ld)",
              hostCopy.UTF8String ?: "?", pathCopy.UTF8String ?: "/", httpSt, dlen,
              rct ? rct.UTF8String : "none", setCk.UTF8String ?: "none", pkeys.UTF8String ?: "none",
              failType, statusNum, errNum, errKey ? errKey.UTF8String : "none",
              hasAcct, hasTok, clrTok, itemCnt, dpLen, hasDialog,
              actHdr ? actHdr.UTF8String : "none", actDataLen,
              retryAfter ? retryAfter.UTF8String : "none",
-             custMsg ? custMsg.UTF8String : "none",
-             dlgTitle ? dlgTitle.UTF8String : "none",
-             errDom.UTF8String ?: "nil", errCode, errHttp, errDesc.UTF8String ?: "nil");
+             errDom.UTF8String ?: "nil", errCode, errHttp);
       }
       origDone(result, error);
     };
@@ -3674,12 +3595,10 @@ static id hook_ams_auth_perform(id self, SEL _cmd) {
     void (^obs)(id, id) = ^(id res, id err) {
       if ([err isKindOfClass:[NSError class]]) {
         NSError* e = (NSError*)err;
-        id fail = e.userInfo[@"AMSServerErrorCode"] ?: e.userInfo[@"AMSStatusCode"] ?: @"none";
-        id desc = e.userInfo[@"AMSDescription"] ?: e.localizedDescription ?: @"nil";
-        logf("AMSAuthenticateTask FAIL %s:%ld detail=%s desc=%s",
+        id fail = e.userInfo[@"AMSServerErrorCode"] ?: e.userInfo[@"AMSStatusCode"];
+        logf("AMSAuthenticateTask FAIL %s:%ld detail=%ld",
              e.domain.UTF8String ?: "?", static_cast<long>(e.code),
-             [[fail description] UTF8String] ?: "none",
-             [desc isKindOfClass:[NSString class]] ? [(NSString*)desc UTF8String] : "nil");
+             [fail respondsToSelector:@selector(integerValue)] ? (long)[fail integerValue] : 0L);
       } else {
         logf("AMSAuthenticateTask OK res=%d", res != nil ? 1 : 0);
       }
