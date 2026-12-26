@@ -5,6 +5,7 @@
 // MbedTLS 3.6.2 and uses native NSURLSession for HTTPS transport to Apple.
 
 #import <Foundation/Foundation.h>
+#include "iauth_log.h"
 #include "iauth_root.h"
 
 #include <apple_auth/core.hpp>
@@ -70,8 +71,7 @@ std::atomic<bool> g_stop{false};
 void log_open() {
   std::lock_guard<std::mutex> lk(g_log_mu);
   if (!g_log_fp) {
-    g_log_fp = fopen(kLogPath.c_str(), "a");
-    if (g_log_fp) chmod(kLogPath.c_str(), 0600);
+    g_log_fp = iauth_open_log(kLogPath.c_str());
   }
 }
 
@@ -98,8 +98,7 @@ void logf(const char* fmt, ...) {
     if (pos >= kLogMaxBytes) {
       fclose(g_log_fp);
       rename(kLogPath.c_str(), kLogBackupPath.c_str());
-      g_log_fp = fopen(kLogPath.c_str(), "a");
-      if (g_log_fp) chmod(kLogPath.c_str(), 0600);
+      g_log_fp = iauth_open_log(kLogPath.c_str());
     }
   }
   if (g_log_fp) {
@@ -246,7 +245,7 @@ NSData* sync_https_request(NSString* method, NSString* urlStr, NSDictionary<NSSt
   }
   if (out_status) *out_status = status;
   if (reqErr) {
-    if (out_err) *out_err = std::string([[reqErr localizedDescription] UTF8String] ?: "NSURLSession error");
+    if (out_err) *out_err = "NSURLSession error code=" + std::to_string(reqErr.code);
     return nil;
   }
   return respData;
@@ -273,7 +272,7 @@ NSDictionary* parse_plist_dict(NSData* data, std::string* err) {
                                                       format:NULL
                                                        error:&perr];
   if (![obj isKindOfClass:[NSDictionary class]]) {
-    if (err) *err = perr ? std::string([[perr localizedDescription] UTF8String] ?: "plist error") : "not a dict";
+    if (err) *err = perr ? "plist error code=" + std::to_string(perr.code) : "not a dict";
     return nil;
   }
   return (NSDictionary*)obj;
@@ -331,8 +330,8 @@ class AuthState {
     }
     ++gsa_hits_;
     if (gsa_hits_ <= 10 || (gsa_hits_ % 25) == 0) {
-      logf("GSA    served OTP #%llu (rinfo=%s mid=%zu otp=%zu)",
-           static_cast<unsigned long long>(gsa_hits_), routing_info_.c_str(),
+      logf("GSA    served OTP #%llu (mid=%zu otp=%zu)",
+           static_cast<unsigned long long>(gsa_hits_),
            mid.size(), otp.size());
     }
     std::string ctime = utc_iso8601(now);
@@ -915,9 +914,7 @@ class AuthState {
     NSDictionary* statusDict = [finResp[@"Status"] isKindOfClass:[NSDictionary class]] ? finResp[@"Status"] : nil;
     NSNumber* ec = [statusDict[@"ec"] isKindOfClass:[NSNumber class]] ? statusDict[@"ec"] : nil;
     if (ec && [ec integerValue] != 0) {
-      NSString* em = [statusDict[@"em"] isKindOfClass:[NSString class]] ? statusDict[@"em"] : @"";
-      std::string msg = "midFinishProvisioning rejected ec=" + std::to_string([ec longLongValue]) +
-                        " em=" + ([em UTF8String] ?: "");
+      std::string msg = "midFinishProvisioning rejected ec=" + std::to_string([ec longLongValue]);
       logf("ERROR  %s", msg.c_str());
       if (err_out) *err_out = msg;
       return false;
@@ -944,8 +941,8 @@ class AuthState {
       write_file_atomic(gsa_profile_path(), exported.data(), exported.size());
       save_identity_locked();
       gsa_profile_ = std::make_unique<apple_auth::Profile>(std::move(prof));
-      logf("PROV   GSA Anisette provisioned! rinfo=%s mid=%s",
-           routing_info_.c_str(), gsa_profile_->machine_id_header().c_str());
+      logf("PROV   GSA Anisette provisioned (mid=%zu bytes)",
+           gsa_profile_->machine_id_header().size());
       return true;
     } catch (const std::exception& e) {
       std::string msg = std::string("ProvisioningSession finish failed: ") + e.what();
@@ -1408,9 +1405,8 @@ int main(int argc, char** argv) {
         logf("TEST   GSA anisette FAILED: %s", err.c_str());
         return 1;
       }
-      logf("TEST   GSA anisette OK: mid=%s rinfo=%s",
-           [(NSString*)ani[@"mid"] UTF8String],
-           [(NSString*)ani[@"X-Apple-I-MD-RINFO"] UTF8String]);
+      logf("TEST   GSA anisette OK: mid=%lu bytes",
+           static_cast<unsigned long>([(NSString*)ani[@"mid"] length]));
       NSDictionary* st = state.get_store_amd(false, &err);
       if (!st) {
         logf("TEST   Store AMD FAILED: %s", err.c_str());

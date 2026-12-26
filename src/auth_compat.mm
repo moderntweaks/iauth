@@ -127,17 +127,21 @@ void logf(const char* fmt, ...) {
                    tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec,
                    static_cast<int>(tv.tv_usec / 1000), g_proc, getpid(), msg);
   if (n <= 0) return;
-  int fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+  int fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
   if (fd >= 0) {
     struct stat st{};
-    if (fstat(fd, &st) == 0 && st.st_size >= kLogMaxBytes) {
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+      close(fd);
+      return;
+    }
+    if (st.st_size >= kLogMaxBytes) {
       close(fd);
       rename(kLogPath.c_str(), kLogBackupPath.c_str());
-      fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0600);
+      fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0600);
     }
     if (fd >= 0) {
-      fchmod(fd, 0600);
-      (void)write(fd, line, static_cast<size_t>(n));
+      if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && fchmod(fd, 0600) == 0)
+        (void)write(fd, line, static_cast<size_t>(n));
       close(fd);
     }
   }
@@ -1759,11 +1763,7 @@ static id hook_aa_resp_init_media(__attribute__((ns_consumed)) id self, SEL _cmd
       if ([stObj respondsToSelector:@selector(integerValue)]) plistSt = [stObj integerValue];
     }
     NSString* rhkeys = join_key_names(hr.allHeaderFields);
-    NSString* mmeErr = [hr valueForHTTPHeaderField:@"X-MMe-Error"] ?: @"none";
-    NSString* reasonCode = [hr valueForHTTPHeaderField:@"x-apple-reason-code"] ?:
-                           [hr valueForHTTPHeaderField:@"X-Apple-Reason"] ?:
-                           [hr valueForHTTPHeaderField:@"X-MMe-Nas-Error"] ?: @"none";
-    NSString* part = [hr valueForHTTPHeaderField:@"x-apple-user-partition"] ?: @"none";
+    NSString* reasonCode = [hr valueForHTTPHeaderField:@"x-apple-reason-code"];
     NSString* rct = [hr valueForHTTPHeaderField:@"Content-Type"] ?: @"none";
     NSString* bkeys = @"none";
     if ([data isKindOfClass:[NSData class]] && [(NSData*)data length] > 0 && [(NSData*)data length] < 131072) {
@@ -1773,11 +1773,10 @@ static id hook_aa_resp_init_media(__attribute__((ns_consumed)) id self, SEL _cmd
       }
       if ([pl isKindOfClass:[NSDictionary class]]) bkeys = join_key_names((NSDictionary*)pl);
     }
-    logf("AAResponse host=%s path=%s http=%ld status=%ld bytes=%lu ct=%s reasonCode=%s part=%s mmeErr=%s rhkeys=[%s] bkeys=[%s]",
+    logf("AAResponse host=%s path=%s http=%ld status=%ld bytes=%lu ct=%s reasonCode=%s rhkeys=[%s] bkeys=[%s]",
          host.UTF8String ?: "?", path.UTF8String ?: "/", httpSt, plistSt,
          [data isKindOfClass:[NSData class]] ? (unsigned long)[(NSData*)data length] : 0UL,
-         rct.UTF8String ?: "none", reasonCode.UTF8String ?: "none", part.UTF8String ?: "none",
-         mmeErr.UTF8String ?: "none", rhkeys.UTF8String ?: "none",
+         rct.UTF8String ?: "none", reasonCode.UTF8String ?: "none", rhkeys.UTF8String ?: "none",
          bkeys.UTF8String ?: "none");
   }
   return ret;
@@ -2004,8 +2003,8 @@ static id hook_fetch_media_token(id self, SEL _cmd) {
       ((void (*)(id, SEL, id))objc_msgSend)(ours, sel_registerName("finishWithResult:"), result);
       return;
     }
-    logf("AppStore fetchMediaToken failed (%s); waiting for storefront apiToken",
-         [error isKindOfClass:[NSError class]] ? [(NSError*)error localizedDescription].UTF8String : "nil");
+    logf("AppStore fetchMediaToken failed (code=%ld); waiting for storefront apiToken",
+         [error isKindOfClass:[NSError class]] ? static_cast<long>([(NSError*)error code]) : 0L);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
       int64_t end_ms = monotonic_ms() + 12000LL;
       pthread_mutex_lock(&g_token_mu);
@@ -2231,11 +2230,10 @@ static void hook_asd_start_purchase(id self, SEL _cmd, id purchase, id handler) 
     void (^origH)(id, NSError*) = [(void (^)(id, NSError*))handler copy];
     NSString* bidCopy = [bidStr copy];
     void (^wrapped)(id, NSError*) = ^(id resp, NSError* err) {
-      logf("ASDPurchaseManager result item=%lld bundle=%s resp=%d err=%s:%ld(%s)",
+      logf("ASDPurchaseManager result item=%lld bundle=%s resp=%d err=%s:%ld",
            item_id, bidCopy.UTF8String ?: "nil", resp != nil ? 1 : 0,
            err ? (err.domain.UTF8String ?: "?") : "nil",
-           err ? static_cast<long>(err.code) : 0L,
-           err ? (err.localizedDescription.UTF8String ?: "nil") : "nil");
+           err ? static_cast<long>(err.code) : 0L);
       origH(resp, err);
     };
     if (orig_asd_start_purchase) orig_asd_start_purchase(self, _cmd, purchase, wrapped);
@@ -2361,7 +2359,6 @@ static void hook_purchase_proto_handle(id self, SEL _cmd, id task, id metrics, i
     NSString* pathCopy = [path copy];
     void (^wrapped)(id) = ^(id urlAction) {
       long atype = -1;
-      NSString* rsn = nil;
       NSString* rid = nil;
       unsigned long ubpLen = 0;
       NSString* dlgSel = nil;
@@ -2369,9 +2366,6 @@ static void hook_purchase_proto_handle(id self, SEL _cmd, id task, id metrics, i
       if (urlAction) {
         if ([urlAction respondsToSelector:sel_registerName("actionType")]) {
           atype = ((long (*)(id, SEL))objc_msgSend)(urlAction, sel_registerName("actionType"));
-        }
-        if ([urlAction respondsToSelector:sel_registerName("reason")]) {
-          rsn = ((id (*)(id, SEL))objc_msgSend)(urlAction, sel_registerName("reason"));
         }
         if ([urlAction respondsToSelector:sel_registerName("retryIdentifier")]) {
           rid = ((id (*)(id, SEL))objc_msgSend)(urlAction, sel_registerName("retryIdentifier"));
@@ -2390,12 +2384,9 @@ static void hook_purchase_proto_handle(id self, SEL _cmd, id task, id metrics, i
           aerr = ((id (*)(id, SEL))objc_msgSend)(urlAction, sel_registerName("error"));
         }
       }
-      logf("PurchaseProtoAction path=%s actionType=%ld reason=%s retryId=%s ubpLen=%lu dlgSel=%s err=%s",
-           pathCopy.UTF8String ?: "/", atype,
-           [rsn isKindOfClass:[NSString class]] ? rsn.UTF8String : "none",
-           [rid isKindOfClass:[NSString class]] ? rid.UTF8String : "none",
-           ubpLen,
-           [dlgSel isKindOfClass:[NSString class]] ? dlgSel.UTF8String : "none",
+      logf("PurchaseProtoAction path=%s actionType=%ld retry=%d ubpLen=%lu selected=%d err=%s",
+           pathCopy.UTF8String ?: "/", atype, rid != nil ? 1 : 0, ubpLen,
+           dlgSel != nil ? 1 : 0,
            describe_error_brief(aerr).UTF8String ?: "nil:0");
       origComp(urlAction);
     };
@@ -2480,9 +2471,8 @@ static NSString* pick_password_policy_action_id(id req, NSString* __autoreleasin
 static void (*orig_ppt_dialog)(id, SEL, id, id, id, id) = nullptr;
 static void hook_ppt_dialog(id self, SEL _cmd, id req, id purchase, id queue, id completion) {
   NSString* desc = describe_dialog_request(req);
-  NSString* chosenTitle = nil;
   bool hasAsn = false;
-  NSString* policyActionId = pick_password_policy_action_id(req, &chosenTitle, &hasAsn);
+  NSString* policyActionId = pick_password_policy_action_id(req, nullptr, &hasAsn);
   logf("PerformPurchaseTask handleDialog START hasAsn=%d policyMatch=%d %s",
        hasAsn ? 1 : 0, policyActionId != nil ? 1 : 0, desc.UTF8String ?: "nil");
 
@@ -2495,12 +2485,9 @@ static void hook_ppt_dialog(id self, SEL _cmd, id req, id purchase, id queue, id
       id dlgRes = allocObj ? ((objc_init2_fn_t)objc_msgSend)(allocObj, initSel, req, policyActionId) : nil;
       if (dlgRes) {
         void (^origC)(id, id) = [(void (^)(id, id))completion copy];
-        NSString* cidCopy = [policyActionId copy];
-        NSString* ctitleCopy = [chosenTitle copy];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100LL * NSEC_PER_MSEC),
                        dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-          logf("PerformPurchaseTask handleDialog AUTO-RESOLVED policy -> \"%s\"(%s)",
-               ctitleCopy.UTF8String ?: "?", cidCopy.UTF8String ?: "?");
+          logf("PerformPurchaseTask handleDialog AUTO-RESOLVED policy");
           origC(dlgRes, nil);
         });
         return;
@@ -2514,8 +2501,8 @@ static void hook_ppt_dialog(id self, SEL _cmd, id req, id purchase, id queue, id
     void (^wrapped)(id, id) = ^(id res, id err) {
       NSString* selId = (res && [res respondsToSelector:sel_registerName("selectedActionIdentifier")])
           ? ((id (*)(id, SEL))objc_msgSend)(res, sel_registerName("selectedActionIdentifier")) : nil;
-      logf("PerformPurchaseTask handleDialog DONE sel=%s err=%s",
-           [selId isKindOfClass:[NSString class]] ? selId.UTF8String : "none",
+      logf("PerformPurchaseTask handleDialog DONE selected=%d err=%s",
+           [selId isKindOfClass:[NSString class]] ? 1 : 0,
            describe_error_brief(err).UTF8String ?: "nil:0");
       origC(res, err);
     };
@@ -2579,8 +2566,8 @@ static void hook_ppt_auth_dialog(id self, SEL _cmd, id task, id req, id completi
     void (^wrapped)(id, id) = ^(id res, id err) {
       NSString* selId = (res && [res respondsToSelector:sel_registerName("selectedActionIdentifier")])
           ? ((id (*)(id, SEL))objc_msgSend)(res, sel_registerName("selectedActionIdentifier")) : nil;
-      logf("PerformPurchaseTask authDialog DONE sel=%s err=%s",
-           [selId isKindOfClass:[NSString class]] ? selId.UTF8String : "none",
+      logf("PerformPurchaseTask authDialog DONE selected=%d err=%s",
+           [selId isKindOfClass:[NSString class]] ? 1 : 0,
            describe_error_brief(err).UTF8String ?: "nil:0");
       origC(res, err);
     };
@@ -3117,8 +3104,8 @@ static bool dd_fetch_plaintext_ipa(uint64_t itemId, uint64_t evid, uint64_t dsid
     if (st == 200 && dd_parse_plaintext_plist(resp, "ClonedBuy-STDRDL", cand)) { out = cand; return true; }
     if (st != 200) dd_parse_plaintext_plist(resp, "ClonedBuy-STDRDL", cand);
     if (cand.songs > 0 && cand.dpLen > 0) sawDpOnClone = true;
-    logf("PlaintextIPA stage1(clone-stdrdl) miss http=%ld fail=%ld songs=%d dp=%lu sig=%s keys=%s msg=\"%s\"",
-         st, cand.failCode, cand.songs, cand.dpLen, sigMode, cand.keys.UTF8String ?: "none", cand.msg.UTF8String ?: "none");
+    logf("PlaintextIPA stage1(clone-stdrdl) miss http=%ld fail=%ld songs=%d dp=%lu sig=%s keys=%s",
+         st, cand.failCode, cand.songs, cand.dpLen, sigMode, cand.keys.UTF8String ?: "none");
   }
 
   // Stage 2: ClonedBuy native pricingParameters + needDiv=0
@@ -3130,8 +3117,8 @@ static bool dd_fetch_plaintext_ipa(uint64_t itemId, uint64_t evid, uint64_t dsid
     if (st == 200 && dd_parse_plaintext_plist(resp, "ClonedBuy-Native", cand)) { out = cand; return true; }
     if (st != 200) dd_parse_plaintext_plist(resp, "ClonedBuy-Native", cand);
     if (cand.songs > 0 && cand.dpLen > 0) sawDpOnClone = true;
-    logf("PlaintextIPA stage2(clone-native) miss http=%ld fail=%ld songs=%d dp=%lu sig=%s keys=%s msg=\"%s\"",
-         st, cand.failCode, cand.songs, cand.dpLen, sigMode, cand.keys.UTF8String ?: "none", cand.msg.UTF8String ?: "none");
+    logf("PlaintextIPA stage2(clone-native) miss http=%ld fail=%ld songs=%d dp=%lu sig=%s keys=%s",
+         st, cand.failCode, cand.songs, cand.dpLen, sigMode, cand.keys.UTF8String ?: "none");
   }
 
   // Stage 3: MZFinance.woa/wa/buyProduct (Configurator UA if clone saw dpInfo)
@@ -3144,8 +3131,8 @@ static bool dd_fetch_plaintext_ipa(uint64_t itemId, uint64_t evid, uint64_t dsid
     NSData* resp = dd_post_plist(finURL, h3, build_cloned_body(@"STDRDL", @".r3"), false, bag ? 2 : 1, bag, &sigMode, &st);
     if (st == 200 && dd_parse_plaintext_plist(resp, "FinanceBuy", cand)) { out = cand; return true; }
     if (st != 200) dd_parse_plaintext_plist(resp, "FinanceBuy", cand);
-    logf("PlaintextIPA stage3(fin-buy) miss http=%ld fail=%ld songs=%d dp=%lu sig=%s keys=%s msg=\"%s\"",
-         st, cand.failCode, cand.songs, cand.dpLen, sigMode, cand.keys.UTF8String ?: "none", cand.msg.UTF8String ?: "none");
+    logf("PlaintextIPA stage3(fin-buy) miss http=%ld fail=%ld songs=%d dp=%lu sig=%s keys=%s",
+         st, cand.failCode, cand.songs, cand.dpLen, sigMode, cand.keys.UTF8String ?: "none");
   }
 
   // Stage 4: volumeStoreDownloadProduct on account pod
@@ -3163,8 +3150,8 @@ static bool dd_fetch_plaintext_ipa(uint64_t itemId, uint64_t evid, uint64_t dsid
     NSData* resp = dd_post_plist(u4, cfgHdrs, b4, true, 0, nil, nullptr, &st);
     if (st == 200 && dd_parse_plaintext_plist(resp, "VolumeStore", cand)) { out = cand; return true; }
     if (st != 200) dd_parse_plaintext_plist(resp, "VolumeStore", cand);
-    logf("PlaintextIPA stage4(vol) miss http=%ld fail=%ld songs=%d dp=%lu keys=%s msg=\"%s\"",
-         st, cand.failCode, cand.songs, cand.dpLen, cand.keys.UTF8String ?: "none", cand.msg.UTF8String ?: "none");
+    logf("PlaintextIPA stage4(vol) miss http=%ld fail=%ld songs=%d dp=%lu keys=%s",
+         st, cand.failCode, cand.songs, cand.dpLen, cand.keys.UTF8String ?: "none");
   }
 
   // Stage 5: DownloadDispatch ent/download
@@ -3185,8 +3172,8 @@ static bool dd_fetch_plaintext_ipa(uint64_t itemId, uint64_t evid, uint64_t dsid
     NSData* resp = dd_post_plist(u5, h5, b5, false, 0, nil, nullptr, &st);
     if (st == 200 && dd_parse_plaintext_plist(resp, "DownloadDispatch-ent", cand)) { out = cand; return true; }
     if (st != 200) dd_parse_plaintext_plist(resp, "DownloadDispatch-ent", cand);
-    logf("PlaintextIPA stage5(ent) miss http=%ld fail=%ld songs=%d dp=%lu keys=%s msg=\"%s\"",
-         st, cand.failCode, cand.songs, cand.dpLen, cand.keys.UTF8String ?: "none", cand.msg.UTF8String ?: "none");
+    logf("PlaintextIPA stage5(ent) miss http=%ld fail=%ld songs=%d dp=%lu keys=%s",
+         st, cand.failCode, cand.songs, cand.dpLen, cand.keys.UTF8String ?: "none");
   }
 
   // Stage 6: DownloadDispatch /r/redownload
@@ -3204,8 +3191,8 @@ static bool dd_fetch_plaintext_ipa(uint64_t itemId, uint64_t evid, uint64_t dsid
     NSData* resp = dd_post_plist(u6, cfgHdrs, b6, true, 0, nil, nullptr, &st);
     if (st == 200 && dd_parse_plaintext_plist(resp, "DownloadDispatch-rdl", cand)) { out = cand; return true; }
     if (st != 200) dd_parse_plaintext_plist(resp, "DownloadDispatch-rdl", cand);
-    logf("PlaintextIPA stage6(rdl) miss http=%ld fail=%ld songs=%d dp=%lu keys=%s msg=\"%s\"",
-         st, cand.failCode, cand.songs, cand.dpLen, cand.keys.UTF8String ?: "none", cand.msg.UTF8String ?: "none");
+    logf("PlaintextIPA stage6(rdl) miss http=%ld fail=%ld songs=%d dp=%lu keys=%s",
+         st, cand.failCode, cand.songs, cand.dpLen, cand.keys.UTF8String ?: "none");
   }
   return false;
 }
@@ -3705,8 +3692,9 @@ static id hook_acd_moc(id self, SEL _cmd) {
         NSError* err = nil;
         BOOL ok = ((BOOL (*)(id, SEL, NSError* __autoreleasing*))objc_msgSend)(
             self, sel_registerName("saveWithError:"), &err);
-        logf("accountsd: _addiTunesStoreAccountType saved=%d err=%s",
-             ok ? 1 : 0, err ? err.localizedDescription.UTF8String : "none");
+        logf("accountsd: _addiTunesStoreAccountType saved=%d err=%s:%ld",
+             ok ? 1 : 0, err ? (err.domain.UTF8String ?: "?") : "none",
+             err ? static_cast<long>(err.code) : 0L);
       }
     }
   }
@@ -3878,7 +3866,7 @@ static NSString* get_cached_store_guid() {
     pthread_mutex_unlock(&g_sguid_mu);
     static std::atomic<int> s_logged{0};
     if (s_logged.exchange(1, std::memory_order_relaxed) == 0) {
-      logf("Store GUID aligned -> %s (12-hex hardware6)", found.UTF8String ?: "?");
+      logf("Store GUID aligned (12-hex hardware6)");
     }
     return found;
   }
@@ -4152,8 +4140,7 @@ static NSDictionary* fetch_store_md_headers(uint64_t dsid) {
   if (st == 404) {
     static std::atomic<uint32_t> s_unprov{0};
     if (s_unprov.fetch_add(1, std::memory_order_relaxed) < 5) {
-      logf("AMSAnisette type=1 dsid=%llu unprovisioned (404) -> empty dict (await SP)",
-           static_cast<unsigned long long>(dsid));
+      logf("AMSAnisette type=1 unprovisioned (404) -> empty dict (await SP)");
     }
     return @{};
   }
@@ -4192,8 +4179,8 @@ static id hook_ams_ani_handle_resp(id self, SEL _cmd, id resp, long type, id bag
     NSString* act = [hr valueForHTTPHeaderField:@"X-Apple-Action"];
     if (act.length > 0) {
       NSString* ad = [hr valueForHTTPHeaderField:@"X-Apple-Action-Data"];
-      logf("AMSAnisette handleResponse type=%ld act=%s data=%lu host=%s",
-           type, act.UTF8String ?: "?", static_cast<unsigned long>(ad.length),
+      logf("AMSAnisette handleResponse type=%ld action=%lu data=%lu host=%s",
+           type, static_cast<unsigned long>(act.length), static_cast<unsigned long>(ad.length),
            hr.URL.host.UTF8String ?: "?");
     }
   }
@@ -4202,11 +4189,10 @@ static id hook_ams_ani_handle_resp(id self, SEL _cmd, id resp, long type, id bag
 
 static id (*orig_ams_ani_handle_action)(id, SEL, id, id, id, long, id) = nullptr;
 static id hook_ams_ani_handle_action(id self, SEL _cmd, id actionName, id actionData, id account, long type, id bag) {
-  const char* an = [actionName isKindOfClass:[NSString class]] ? [(NSString*)actionName UTF8String] : "(nil)";
+  unsigned long actionLen = [actionName isKindOfClass:[NSString class]]
+      ? static_cast<unsigned long>([(NSString*)actionName length]) : 0UL;
   unsigned long dlen = [actionData isKindOfClass:[NSData class]] ? static_cast<unsigned long>([(NSData*)actionData length]) : 0UL;
-  uint64_t dsid = account_extract_dsid(account);
-  logf("AMSAnisette _handleActionName=%s type=%ld data=%lu dsid=%llu",
-       an ?: "(nil)", type, dlen, static_cast<unsigned long long>(dsid));
+  logf("AMSAnisette _handleActionName=%lu type=%ld data=%lu", actionLen, type, dlen);
   return orig_ams_ani_handle_action
       ? orig_ams_ani_handle_action(self, _cmd, actionName, actionData, account, type, bag)
       : nil;
@@ -4223,8 +4209,7 @@ static id trigger_store_erase_or_sync(long type, id account) {
   pthread_mutex_lock(&g_store_erase_mu);
   if (g_last_store_erase[type] > 0 && (now - g_last_store_erase[type]) < 15) {
     pthread_mutex_unlock(&g_store_erase_mu);
-    logf("AMSAnisette erase/sync rate-limited (type=%ld dsid=%llu)",
-         type, static_cast<unsigned long long>(dsid));
+    logf("AMSAnisette erase/sync rate-limited (type=%ld)", type);
     return nil;
   }
   g_last_store_erase[type] = now;
@@ -4239,8 +4224,7 @@ static id trigger_store_erase_or_sync(long type, id account) {
   int st = 0;
   std::vector<uint8_t> body;
   local_http("POST", path, nullptr, nullptr, 0, &st, body);
-  logf("AMSAnisette local erase type=%ld dsid=%llu http=%d",
-       type, static_cast<unsigned long long>(dsid), st);
+  logf("AMSAnisette local erase type=%ld http=%d", type, st);
   Class actCls = objc_getClass("AMSURLAction");
   if (st == 200 && actCls) {
     return ((id (*)(id, SEL))objc_msgSend)((id)actCls, sel_registerName("retryAction"));
@@ -4298,15 +4282,14 @@ static NSData* hook_ams_prov_start(id self, SEL _cmd, uint32_t* outSid, NSError*
         if (sid > 0 && cpim.length > 0) {
           if (outSid) *outSid = sid;
           if (error) *error = nil;
-          logf("AMSAnisetteProvisionTask start OK type=%ld dsid=%llu sid=%u spim=%lu -> cpim=%lu",
-               type, static_cast<unsigned long long>(dsid), sid,
+          logf("AMSAnisetteProvisionTask start OK type=%ld sid=%u spim=%lu -> cpim=%lu",
+               type, sid,
                static_cast<unsigned long>(spim.length), static_cast<unsigned long>(cpim.length));
           return cpim;
         }
       }
     }
-    logf("AMSAnisetteProvisionTask start FAIL type=%ld dsid=%llu http=%d",
-         type, static_cast<unsigned long long>(dsid), st);
+    logf("AMSAnisetteProvisionTask start FAIL type=%ld http=%d", type, st);
     if (error) *error = [NSError errorWithDomain:@"AMSErrorDomain" code:307 userInfo:nil];
     return nil;
   }
@@ -4361,15 +4344,12 @@ static BOOL hook_ams_prov_finish(id self, SEL _cmd, id result, uint32_t sid, NSE
       std::vector<uint8_t> body;
       if (local_http("POST", path, "application/json", jbody.bytes, jbody.length, &st, body) && st == 200) {
         if (error) *error = nil;
-        logf("AMSAnisetteProvisionTask finish OK type=%ld dsid=%llu sid=%u",
-             type, static_cast<unsigned long long>(dsid), sid);
+        logf("AMSAnisetteProvisionTask finish OK type=%ld sid=%u", type, sid);
         return YES;
       }
-      logf("AMSAnisetteProvisionTask finish FAIL type=%ld dsid=%llu sid=%u http=%d",
-           type, static_cast<unsigned long long>(dsid), sid, st);
+      logf("AMSAnisetteProvisionTask finish FAIL type=%ld sid=%u http=%d", type, sid, st);
     } else {
-      logf("AMSAnisetteProvisionTask finish missing si/tk type=%ld dsid=%llu",
-           type, static_cast<unsigned long long>(dsid));
+      logf("AMSAnisetteProvisionTask finish missing si/tk type=%ld", type);
     }
     if (error) *error = [NSError errorWithDomain:@"AMSErrorDomain" code:307 userInfo:nil];
     return NO;
@@ -4411,7 +4391,7 @@ static NSData* fetch_kbsync_with_hw(uint64_t dsid, NSString* hwHint, char* outHe
   int st = 0;
   std::vector<uint8_t> body;
   if (!local_http("GET", path, nullptr, nullptr, 0, &st, body) || st != 200 || body.empty()) {
-    logf("AMSKeybag kbsync fetch failed path=%s http=%d", path, st);
+    logf("AMSKeybag kbsync fetch failed http=%d", st);
     return nil;
   }
   id obj = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:body.data() length:body.size()]

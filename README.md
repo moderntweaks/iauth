@@ -3,7 +3,7 @@
 
 This is the Carryseed fork of [tiann/iauth](https://github.com/tiann/iauth), based on upstream 0.4.3. It builds separate rootless (`iphoneos-arm64`) and RootHide (`iphoneos-arm64e`) packages for Carryseed. No-account tests have run on the iPhone 14 (`iPhone14,7`, iOS 27.2.1 / `24B156`) and iPhone Duo (`iPhone19,4`, iOS 27.2.1 / `24B91034`). A real account login and App Store transaction remain unverified on both.
 
-The package contains two local services (`idroid-anisetted` and `idroid-nacd`) and a process-scoped compatibility library. It contains no Apple binaries. The NAC service fetches and verifies the macOS `AppleAccount` component on the user's device when needed. Account credentials and tokens must not enter logs.
+The package contains two local services (`idroid-anisetted` and `idroid-nacd`) and a process-scoped compatibility library. It contains no Apple binaries. The NAC service fetches and verifies the macOS `AppleAccount` component on the user's device when needed. Account credentials and tokens must not enter logs. Inspect diagnostic logs locally before sharing; logs from versions before `0.4.3+carryseed3` may contain raw account or device identifiers.
 
 ## Build
 
@@ -34,9 +34,9 @@ Rootless files live under `/var/jb`. RootHide files live under its random jbroot
 
 ## Validation status
 
-Both package formats, Mach-O signatures and architectures have been checked on macOS. On an iPhone Duo, both rootless and RootHide packages installed, survived cold boots, started both local daemons, and loaded compatibility hooks in account and store processes. With either scheme, the on-device self-test returned HTTP 200 for anisette, Store, KBSYNC, and Mescal signing, and AuthKit returned anisette data without error. A synthetic NAC signing request returned HTTP 200, established a session, and produced a signature. Apple Account login, iCloud, and App Store transactions remain unverified. Use a test Apple Account for early validation; response bodies and dialog text are excluded from diagnostic logs. Encrypted App Store apps remain unsupported by Carryseed.
+Both `0.4.3+carryseed3` package formats, Mach-O signatures and architectures have been checked on macOS. On an iPhone Duo, both rootless and RootHide packages installed, survived cold boots, started both local daemons, and loaded compatibility hooks in account and store processes. With either scheme, the on-device self-test returned HTTP 200 for anisette, Store, KBSYNC, and Mescal signing, and AuthKit returned anisette data without error. A synthetic NAC signing request returned HTTP 200 on both schemes. Apple Account login, iCloud, and App Store transactions remain unverified. Use a test Apple Account for early validation; response bodies and dialog text are excluded from diagnostic logs. Encrypted App Store apps remain unsupported by Carryseed.
 
-On a separate Carryseed iPhone 14, the rootless package installed and both services restarted on a cold boot. The same self-test returned HTTP 200 for anisette, Store, KBSYNC, and Mescal signing, and AuthKit returned data without error. Settings reached the manual Apple Account email entry page, with no `akd` or Preferences crash reports. A `Before Apple Account login` snapshot was saved. Other iPhone and iPad models have not been tested with this package yet.
+On a separate Carryseed iPhone 14, the `carryseed3` rootless package installed and both services restarted on a cold boot. The same self-test returned HTTP 200 for anisette, Store, KBSYNC, and Mescal signing, and AuthKit returned data without error. The earlier package reached the manual Apple Account email entry page, with no `akd` or Preferences crash reports. A `Before Apple Account login carryseed3` snapshot was saved. Other iPhone and iPad models have not been tested with this package yet.
 
 tvOS is not supported by these packages. Carryseed currently disables packages and auth jobs on Apple TV, and this build targets the iOS SDK and Mach-O platform. Enabling tvOS requires a tvOS package/runtime path, a tvOS build, and a separate no-account and real-account validation; changing a device name in `deploy.sh` is insufficient.
 
