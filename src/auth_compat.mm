@@ -8,6 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+#include "iauth_root.h"
 #include <arpa/inet.h>
 #include <atomic>
 #include <cerrno>
@@ -56,11 +57,11 @@ namespace {
 
 constexpr uint16_t kDaemonPort = 6969;
 constexpr uint16_t kNacRelayPort = 19836;
-constexpr const char* kLogPath = "/var/jb/tmp/auth-compat.log";
-constexpr const char* kLogBackupPath = "/var/jb/tmp/auth-compat.log.1";
+const std::string kLogPath = iauth::path("/tmp/auth-compat.log");
+const std::string kLogBackupPath = iauth::path("/tmp/auth-compat.log.1");
 constexpr off_t kLogMaxBytes = 512 * 1024;
-constexpr const char* kStorefrontFile = "/var/jb/var/db/idroid-auth/storefront.txt";
-constexpr const char* kAuthNativeModeFile = "/var/jb/var/db/idroid-auth/auth_native_mode.txt";
+const std::string kStorefrontFile = iauth::path("/var/db/idroid-auth/storefront.txt");
+const std::string kAuthNativeModeFile = iauth::path("/var/db/idroid-auth/auth_native_mode.txt");
 constexpr const char* kDefaultStorefront = "143465-19,29";  // CN App Store fallback when unsigned-in
 
 static const char* const kAbsintheRequestsJSON =
@@ -126,13 +127,13 @@ void logf(const char* fmt, ...) {
                    tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec,
                    static_cast<int>(tv.tv_usec / 1000), g_proc, getpid(), msg);
   if (n <= 0) return;
-  int fd = open(kLogPath, O_WRONLY | O_CREAT | O_APPEND, 0666);
+  int fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
   if (fd >= 0) {
     struct stat st{};
     if (fstat(fd, &st) == 0 && st.st_size >= kLogMaxBytes) {
       close(fd);
-      rename(kLogPath, kLogBackupPath);
-      fd = open(kLogPath, O_WRONLY | O_CREAT | O_APPEND, 0666);
+      rename(kLogPath.c_str(), kLogBackupPath.c_str());
+      fd = open(kLogPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
     }
     if (fd >= 0) {
       fchmod(fd, 0666);
@@ -2051,7 +2052,7 @@ enum class AuthNativeMode { kOff = 0, kFast = 1, kItunesUa = 2, kMacFast = 3 };
 
 static AuthNativeMode read_auth_native_mode() {
   char buf[32] = "";
-  int fd = open(kAuthNativeModeFile, O_RDONLY);
+  int fd = open(kAuthNativeModeFile.c_str(), O_RDONLY);
   if (fd < 0) return AuthNativeMode::kMacFast;  // default: /auth/v1/native/fast + macOS dt:1 UA (matches SAP-200)
   ssize_t n = read(fd, buf, sizeof(buf) - 1);
   close(fd);
@@ -3279,8 +3280,8 @@ static void dd_cache_sinf(uint64_t itemId, NSString* bid, NSData* sinf) {
   if (bid.length > 0) g_dd_sinf_by_bundle[bid] = [sinf copy];
   pthread_mutex_unlock(&g_dd_mu);
   if (itemId > 0) {
-    char p[128];
-    snprintf(p, sizeof(p), "/var/jb/tmp/idroid_sinf_%llu.bin", static_cast<unsigned long long>(itemId));
+    char p[1200];
+    snprintf(p, sizeof(p), "%s/tmp/idroid_sinf_%llu.bin", iauth_root(), static_cast<unsigned long long>(itemId));
     int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd >= 0) { (void)write(fd, sinf.bytes, sinf.length); close(fd); }
   }
@@ -3293,8 +3294,8 @@ static NSData* dd_load_sinf(uint64_t itemId, NSString* bid) {
   pthread_mutex_unlock(&g_dd_mu);
   if (found.length > 0) return found;
   if (itemId > 0) {
-    char p[128];
-    snprintf(p, sizeof(p), "/var/jb/tmp/idroid_sinf_%llu.bin", static_cast<unsigned long long>(itemId));
+    char p[1200];
+    snprintf(p, sizeof(p), "%s/tmp/idroid_sinf_%llu.bin", iauth_root(), static_cast<unsigned long long>(itemId));
     NSData* d = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:p]];
     if (d.length > 0) return d;
   }
@@ -3943,7 +3944,7 @@ static NSString* get_cached_store_guid() {
     }
   }
   if (!found) {
-    NSData* d = [NSData dataWithContentsOfFile:@"/var/jb/var/db/idroid-auth/identity.json"];
+    NSData* d = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:iauth::path("/var/db/idroid-auth/identity.json").c_str()]];
     if (d.length > 0) {
       id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
       if ([obj isKindOfClass:[NSDictionary class]]) {
@@ -4824,7 +4825,7 @@ static void on_image_added(const struct mach_header*, intptr_t) {
 
 void load_storefront() {
   char buf[64] = "";
-  int fd = open(kStorefrontFile, O_RDONLY);
+  int fd = open(kStorefrontFile.c_str(), O_RDONLY);
   if (fd >= 0) {
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
     close(fd);

@@ -251,6 +251,8 @@ with tempfile.TemporaryDirectory(prefix="unicorn-ios-arm64-", dir=build_root) as
         "cmake", "-S", str(src), "-B", str(bld), *gen,
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_SYSTEM_NAME=Darwin",
+        f"-DCMAKE_OSX_SYSROOT={sdk}",
+        f"-DCMAKE_OSX_DEPLOYMENT_TARGET={ios_min_ver}",
         f"-DCMAKE_C_COMPILER={wrapper}",
         "-DBUILD_SHARED_LIBS=OFF",
         "-DUNICORN_BUILD_TESTS=OFF",
@@ -260,8 +262,9 @@ with tempfile.TemporaryDirectory(prefix="unicorn-ios-arm64-", dir=build_root) as
 
     cfg_h = bld / "config-host.h"
     cfg_txt = cfg_h.read_text(encoding="utf-8")
-    if "HOST_AARCH64" not in cfg_txt:
-        cfg_h.write_text(cfg_txt + "\n#define HOST_AARCH64 1\n", encoding="utf-8")
+    # Cross-compilation cannot run CMake's target probes on this Mac.
+    if "HOST_AARCH64" not in cfg_txt or "CONFIG_INT128" not in cfg_txt:
+        cfg_h.write_text(cfg_txt + "\n#define HOST_AARCH64 1\n#define CONFIG_INT128 1\n", encoding="utf-8")
 
     subprocess.run(["cmake", "--build", str(bld), "--parallel", jobs], env=env, check=True)
 

@@ -3,6 +3,7 @@
 // 1. idroid-anisetted live GSA Anisette & SAP-200 Mescal signing on 127.0.0.1:6969
 // 2. AKAnisetteProvisioningController end-to-end through akd without -43004/-8004
 #import <Foundation/Foundation.h>
+#include "iauth_root.h"
 #include <dlfcn.h>
 #include <stdio.h>
 
@@ -41,7 +42,9 @@ static void sync_post_sap(FILE *fp) {
 
 int main(void) {
   @autoreleasepool {
-    FILE *fp = fopen("/var/jb/tmp/auth-selftest.log", "a");
+    char log_path[1200];
+    iauth_path(log_path, sizeof log_path, "/tmp/auth-selftest.log");
+    FILE *fp = fopen(log_path, "a");
     if (!fp) fp = stderr;
     fprintf(fp, "[selftest] start pid=%d\n", getpid());
     fflush(fp);

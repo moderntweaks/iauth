@@ -1,82 +1,38 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build (optional) and deploy dev.idroid.ext.appleauth .deb to a connected iDroid device.
-#
-# Usage:
-#   ./deploy.sh [--build] [--no-launch]
-#   ANDROID_SERIAL=<serial> ./deploy.sh --build
+# Build and install the Carryseed package on one running device.
 set -eu
 
-DIR="$(cd "$(dirname "$0")" && pwd)"
-DO_BUILD=0
-DO_LAUNCH=1
-
+DIR="$(CDPATH='' cd -- "$(dirname "$0")" && pwd)"
+SCHEME="${SCHEME:-rootless}"
+DEVICE="${DEVICE:-iPhone Duo}"
+BUILD=0
+RESTART=1
 for arg in "$@"; do
   case "$arg" in
-    --build) DO_BUILD=1 ;;
-    --no-launch) DO_LAUNCH=0 ;;
+    --build) BUILD=1 ;;
+    --no-restart) RESTART=0 ;;
     -h|--help)
-      echo "Usage: [ANDROID_SERIAL=<serial>] $0 [--build] [--no-launch]"
-      exit 0
-      ;;
-    *)
-      echo "error: unknown option: $arg" >&2
-      exit 1
-      ;;
+      echo "Usage: SCHEME=rootless|roothide DEVICE='iPhone Duo' $0 [--build] [--no-restart]"
+      exit 0 ;;
+    *) echo "error: unknown option: $arg" >&2; exit 1 ;;
   esac
 done
-
-if [ "$DO_BUILD" -eq 1 ]; then
-  "$DIR/build.sh"
-fi
-
+case "$SCHEME" in
+  rootless) ARCH=iphoneos-arm64 ;;
+  roothide) ARCH=iphoneos-arm64e ;;
+  *) echo "error: SCHEME must be rootless or roothide" >&2; exit 1 ;;
+esac
+if [ "$BUILD" -eq 1 ]; then SCHEME="$SCHEME" "$DIR/build.sh"; fi
 VERSION="$(sed -n 's/^Version:[[:space:]]*//p' "$DIR/DEBIAN/control" | head -n1)"
-DEB="$DIR/out/dev.idroid.ext.appleauth_${VERSION}_iphoneos-arm64.deb"
+DEB="$DIR/out/$SCHEME/dev.carryseed.appleauth_${VERSION}_${ARCH}.deb"
 if [ ! -f "$DEB" ]; then
-  echo "error: package not found: $DEB (run ./build.sh or pass --build)" >&2
+  echo "error: package not found: $DEB (pass --build)" >&2
   exit 1
 fi
-
-ADB="adb"
-if [ -n "${ANDROID_SERIAL:-}" ]; then
-  ADB="adb -s $ANDROID_SERIAL"
+command -v carryseed >/dev/null || { echo "error: carryseed command not found" >&2; exit 1; }
+carryseed tweak install "file=$DEB" "device=$DEVICE"
+if [ "$RESTART" -eq 1 ]; then
+  carryseed stop "device=$DEVICE"
+  carryseed start "device=$DEVICE"
 fi
-
-echo "==> Pushing $(basename "$DEB")..."
-$ADB push "$DEB" /data/local/tmp/appleauth.deb
-
-echo "==> Stopping running iDroid app & guest processes..."
-$ADB shell am force-stop dev.idroid.panel
-$ADB shell "run-as dev.idroid.panel sh -c '
-  for p in \$(ps -o pid= -u \$(id -u)); do
-    [ \"\$p\" = \"\$\$\" ] && continue
-    [ \"\$p\" = \"\$PPID\" ] && continue
-    comm=\$(cat /proc/\$p/comm 2>/dev/null || true)
-    case \"\$comm\" in
-      sh|run-as|ps|cat|grep) continue ;;
-      *libikernel*|*ikernel*|launchd|idroid-anisette*|idroid-nacd*)
-        kill -9 \$p 2>/dev/null || true
-        ;;
-    esac
-  done
-' 2>/dev/null || true"
-
-echo "==> Installing package via guest dpkg..."
-$ADB shell "run-as dev.idroid.panel sh -c '
-  set -e
-  mkdir -p files/dev/dpkg files/root/var/jb/tmp
-  cp /data/local/tmp/appleauth.deb files/root/var/jb/tmp/appleauth.deb
-  LIB=\$(dirname \$(pm path dev.idroid.panel | sed s/package://))/lib/arm64
-  \"\$LIB/libikernel.so\" --root files/root --scratch files/dev/dpkg --panel-port 0 --sileo \
-    /var/jb/usr/bin/dpkg -i /var/jb/tmp/appleauth.deb
-  \"\$LIB/libikernel.so\" --root files/root --scratch files/dev/dpkg --panel-port 0 --sileo \
-    /var/jb/usr/bin/dpkg -s dev.idroid.ext.appleauth | grep -E \"^(Package|Status|Version):\"
-  rm -f files/root/var/jb/tmp/appleauth.deb
-'"
-$ADB shell rm -f /data/local/tmp/appleauth.deb
-
-if [ "$DO_LAUNCH" -eq 1 ]; then
-  echo "==> Relaunching dev.idroid.panel..."
-  $ADB shell am start -n dev.idroid.panel/.MainActivity >/dev/null
-fi
-echo "==> Done (v$VERSION deployed)."
