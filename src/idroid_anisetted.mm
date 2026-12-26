@@ -71,7 +71,7 @@ void log_open() {
   std::lock_guard<std::mutex> lk(g_log_mu);
   if (!g_log_fp) {
     g_log_fp = fopen(kLogPath.c_str(), "a");
-    if (g_log_fp) chmod(kLogPath.c_str(), 0644);
+    if (g_log_fp) chmod(kLogPath.c_str(), 0600);
   }
 }
 
@@ -99,7 +99,7 @@ void logf(const char* fmt, ...) {
       fclose(g_log_fp);
       rename(kLogPath.c_str(), kLogBackupPath.c_str());
       g_log_fp = fopen(kLogPath.c_str(), "a");
-      if (g_log_fp) chmod(kLogPath.c_str(), 0644);
+      if (g_log_fp) chmod(kLogPath.c_str(), 0600);
     }
   }
   if (g_log_fp) {
@@ -434,9 +434,8 @@ class AuthState {
       std::string mid = p->machine_id_header();
       ++md_hits_;
       if (md_hits_ <= 10 || (md_hits_ % 25) == 0) {
-        logf("MD     served OTP #%llu dsid=%llu (mid=%zu otp=%zu)",
-             static_cast<unsigned long long>(md_hits_),
-             static_cast<unsigned long long>(dsid), mid.size(), otp.size());
+        logf("MD     served OTP #%llu (mid=%zu otp=%zu)",
+             static_cast<unsigned long long>(md_hits_), mid.size(), otp.size());
       }
       *http_status = 200;
       return @{
@@ -464,7 +463,7 @@ class AuthState {
         s.ps.reset();
       }
     }
-    logf("ERASE  MD profile cleared dsid=%llu", static_cast<unsigned long long>(dsid));
+    logf("ERASE  MD profile cleared");
   }
 
   NSDictionary* start_prov(uint64_t dsid, bool is_store_amd, const std::vector<uint8_t>& body,
@@ -532,9 +531,9 @@ class AuthState {
       store_prov_slots_[slot].created_at = now;
       store_prov_slots_[slot].ps = std::move(ps);
       *http_status = 200;
-      logf("%s  /%s/start OK dsid=%llu sid=%u spim=%zu",
+      logf("%s  /%s/start OK sid=%u spim=%zu",
            is_store_amd ? "STORE" : "MD   ", is_store_amd ? "store" : "md",
-           static_cast<unsigned long long>(eff_dsid), sid, spim.size());
+           sid, spim.size());
       return @{
         @"session_id": @(sid),
         @"cpim": [NSString stringWithUTF8String:cpim_b64.c_str()],
@@ -542,9 +541,7 @@ class AuthState {
     } catch (const std::exception& e) {
       *http_status = 400;
       if (err_out) *err_out = e.what();
-      logf("ERROR  /%s/start failed dsid=%llu: %s",
-           is_store_amd ? "store" : "md",
-           static_cast<unsigned long long>(eff_dsid), e.what());
+      logf("ERROR  /%s/start failed", is_store_amd ? "store" : "md");
       return nil;
     }
   }
@@ -605,9 +602,9 @@ class AuthState {
       found->dsid = 0;
       found->ps.reset();
       *http_status = 200;
-      logf("%s  /%s/finish OK dsid=%llu sid=%u blob=%zu",
+      logf("%s  /%s/finish OK sid=%u blob=%zu",
            is_store_amd ? "STORE" : "MD   ", is_store_amd ? "store" : "md",
-           static_cast<unsigned long long>(eff_dsid), sid, blob.size());
+           sid, blob.size());
       return true;
     } catch (const std::exception& e) {
       found->active = false;
@@ -616,9 +613,7 @@ class AuthState {
       found->ps.reset();
       *http_status = 500;
       if (err_out) *err_out = e.what();
-      logf("ERROR  /%s/finish failed dsid=%llu: %s",
-           is_store_amd ? "store" : "md",
-           static_cast<unsigned long long>(eff_dsid), e.what());
+      logf("ERROR  /%s/finish failed", is_store_amd ? "store" : "md");
       return false;
     }
   }
@@ -643,8 +638,7 @@ class AuthState {
       auto pkt = apple_auth::generate_kbsync(dsid, apple_auth::ByteView(hw_bytes.data(), hw_bytes.size()));
       std::string b64 = apple_auth::base64(pkt);
       ++kbsync_hits_;
-      logf("KBSYNC #%llu dsid=%llu bytes=%zu", static_cast<unsigned long long>(kbsync_hits_),
-           static_cast<unsigned long long>(dsid), pkt.size());
+      logf("KBSYNC #%llu bytes=%zu", static_cast<unsigned long long>(kbsync_hits_), pkt.size());
       return @{
         @"ok": @YES,
         @"kbsync": [NSString stringWithUTF8String:b64.c_str()],
@@ -721,12 +715,10 @@ class AuthState {
       auto up = std::make_unique<apple_auth::Profile>(std::move(p));
       apple_auth::Profile* ptr = up.get();
       md_profiles_[dsid] = std::move(up);
-      logf("MD     loaded saved profile dsid=%llu (%zu bytes)",
-           static_cast<unsigned long long>(dsid), raw.size());
+      logf("MD     loaded saved profile (%zu bytes)", raw.size());
       return ptr;
     } catch (const std::exception& e) {
-      logf("WARN   saved MD profile invalid dsid=%llu (%s); unlinking",
-           static_cast<unsigned long long>(dsid), e.what());
+      logf("WARN   saved MD profile invalid; unlinking");
       unlink(md_profile_path(dsid).c_str());
       return nullptr;
     }
@@ -756,9 +748,7 @@ class AuthState {
           local_user_hash_ = [luh UTF8String];
           store_guid_ = [sg UTF8String];
           if ([ri isKindOfClass:[NSString class]]) routing_info_ = [ri UTF8String];
-          logf("INIT   loaded v%d identity device_id=%s routing=%s",
-               kIdentitySchemaVersion, device_id_.c_str(),
-               routing_info_.empty() ? "(none)" : routing_info_.c_str());
+          logf("INIT   loaded v%d identity", kIdentitySchemaVersion);
           return;
         }
         logf("INIT   upgrading legacy identity to schema v%d (clearing old ADI profiles)",
@@ -777,8 +767,7 @@ class AuthState {
     store_guid_ = to_hex(sg_raw, sizeof(sg_raw), true);
     routing_info_.clear();
     save_identity_locked();
-    logf("INIT   created v%d identity device_id=%s store_guid=%s",
-         kIdentitySchemaVersion, device_id_.c_str(), store_guid_.c_str());
+    logf("INIT   created v%d identity", kIdentitySchemaVersion);
   }
 
   void save_identity_locked() {

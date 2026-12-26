@@ -1,6 +1,7 @@
 # Local Daemon HTTP APIs, Runtime State & Diagnostics
 
 `AuthCompat.dylib` talks to both local daemons over plain POSIX sockets so `NSURLSession` hooks never re-enter.
+Paths below use rootless notation. On RootHide, the same files are beneath its randomized jbroot; the package shell sees that root as `/`. The daemons derive their default state and log paths from their own executable location. The self-test logs only status codes, byte counts, and error codes.
 
 ## `idroid-anisetted` HTTP API (`127.0.0.1:6969`)
 
@@ -24,7 +25,7 @@
 
 CLI flags supported by `idroid-nacd`:
 - `--port <port>` (default `19836`)
-- `--state-dir <dir>` (default `/var/jb/var/db/idroid-auth`)
+- `--state-dir <dir>` (default `<package-root>/var/db/idroid-auth`)
 - `--fetch-only`: Pre-fetch and verify `AppleAccount_26A434` without starting the HTTP server (logs to stderr).
 - `--test-once`: Run a one-shot NAC session/sign self-test and exit (logs to stderr).
 

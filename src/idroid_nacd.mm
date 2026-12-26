@@ -97,7 +97,7 @@ void log_open() {
   pthread_mutex_lock(&g_log_mu);
   if (!g_log_fp) {
     g_log_fp = fopen(kLogPath.c_str(), "a");
-    if (g_log_fp) chmod(kLogPath.c_str(), 0644);
+    if (g_log_fp) chmod(kLogPath.c_str(), 0600);
   }
   pthread_mutex_unlock(&g_log_mu);
 }
@@ -125,7 +125,7 @@ void logf(const char* fmt, ...) {
       fclose(g_log_fp);
       rename(kLogPath.c_str(), kLogBackupPath.c_str());
       g_log_fp = fopen(kLogPath.c_str(), "a");
-      if (g_log_fp) chmod(kLogPath.c_str(), 0644);
+      if (g_log_fp) chmod(kLogPath.c_str(), 0600);
     }
     if (g_log_fp) {
       fputs(line, g_log_fp);
