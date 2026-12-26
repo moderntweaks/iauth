@@ -16,9 +16,8 @@ static void sync_get(FILE *fp, NSString *urlStr) {
   NSURL *u = [NSURL URLWithString:urlStr];
   [[[NSURLSession sharedSession] dataTaskWithURL:u completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
     long st = [r isKindOfClass:[NSHTTPURLResponse class]] ? (long)[(NSHTTPURLResponse *)r statusCode] : 0;
-    NSString *s = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"";
-    fprintf(fp, "[selftest] GET %s -> HTTP %ld err=%s body=%s\n",
-            urlStr.UTF8String, st, e ? e.localizedDescription.UTF8String : "nil", s.UTF8String ?: "");
+    fprintf(fp, "[selftest] GET %s -> HTTP %ld bytes=%lu error=%ld\n",
+            urlStr.UTF8String, st, (unsigned long)d.length, e ? (long)e.code : 0L);
     fflush(fp);
     dispatch_semaphore_signal(sem);
   }] resume];
@@ -32,8 +31,8 @@ static void sync_post_sap(FILE *fp) {
   req.HTTPBody = [@"test-storefront-payload" dataUsingEncoding:NSUTF8StringEncoding];
   [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
     long st = [r isKindOfClass:[NSHTTPURLResponse class]] ? (long)[(NSHTTPURLResponse *)r statusCode] : 0;
-    fprintf(fp, "[selftest] POST /v1/mescal-sign -> HTTP %ld sig_bytes=%lu err=%s\n",
-            st, (unsigned long)d.length, e ? e.localizedDescription.UTF8String : "nil");
+    fprintf(fp, "[selftest] POST /v1/mescal-sign -> HTTP %ld sig_bytes=%lu error=%ld\n",
+            st, (unsigned long)d.length, e ? (long)e.code : 0L);
     fflush(fp);
     dispatch_semaphore_signal(sem);
   }] resume];
@@ -63,9 +62,8 @@ int main(void) {
       AKAnisetteProvisioningController *ctrl = [[cls alloc] init];
       NSError *err = nil;
       id data = [ctrl anisetteDataWithError:&err];
-      fprintf(fp, "[selftest] AKAnisetteProvisioningController -> data=%s err=%s\n",
-              data ? [[data description] UTF8String] : "(null)",
-              err ? [[err description] UTF8String] : "(nil)");
+      fprintf(fp, "[selftest] AKAnisetteProvisioningController -> data=%d error=%ld\n",
+              data != nil, err ? (long)err.code : 0L);
     }
     fflush(fp);
     if (fp != stderr) fclose(fp);
