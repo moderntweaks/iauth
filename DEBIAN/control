@@ -1,6 +1,6 @@
 Package: dev.carryseed.appleauth
 Name: Carryseed Apple Auth
-Version: 0.4.3+carryseed3
+Version: 0.4.3+carryseed4
 Architecture: iphoneos-arm64
 Maintainer: weishu <twsxtd@gmail.com>
 Author: weishu
