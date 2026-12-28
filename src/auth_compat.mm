@@ -940,6 +940,47 @@ static void hook_apc_prov_comp(id self, SEL _cmd, void (^completion)(BOOL, NSErr
 static id (*orig_aias_req_with_url)(id, SEL, id, id, id, id, id, id, id, id) = nullptr;
 static __thread int t_in_aias_hook = 0;
 
+// Record only numeric GSA outcomes. Never log the request, response body, URL query, or NSError
+// description: those can contain account identifiers and authentication material.
+static void (*orig_aias_response)(id, SEL, id, id, id, void (^)(NSInteger)) = nullptr;
+static void hook_aias_response(id self, SEL cmd, NSURLSession* session, NSURLSessionDataTask* task,
+                               NSURLResponse* response, void (^completion)(NSInteger)) {
+  NSURL* url = task.originalRequest.URL;
+  if (url_is_gsa_host(url.absoluteString)) {
+    long status = [response isKindOfClass:[NSHTTPURLResponse class]]
+        ? static_cast<long>(((NSHTTPURLResponse*)response).statusCode) : -1L;
+    logf("AIASSession GSA response http=%ld", status);
+  }
+  if (orig_aias_response) orig_aias_response(self, cmd, session, task, response, completion);
+  else if (completion) completion(1);
+}
+
+static void (*orig_aias_data)(id, SEL, id, id, id) = nullptr;
+static void hook_aias_data(id self, SEL cmd, NSURLSession* session, NSURLSessionDataTask* task,
+                           NSData* data) {
+  NSURL* url = task.originalRequest.URL;
+  if (url_is_gsa_host(url.absoluteString) && data.length <= 65536) {
+    id envelope = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
+    id response = [envelope isKindOfClass:[NSDictionary class]] ? envelope[@"Response"] : nil;
+    id status = [response isKindOfClass:[NSDictionary class]] ? response[@"Status"] : nil;
+    id code = [status isKindOfClass:[NSDictionary class]] ? status[@"ec"] : nil;
+    if ([code isKindOfClass:[NSNumber class]]) {
+      logf("AIASSession GSA result ec=%lld", [(NSNumber*)code longLongValue]);
+    }
+  }
+  if (orig_aias_data) orig_aias_data(self, cmd, session, task, data);
+}
+
+static void (*orig_aias_complete)(id, SEL, id, id, id) = nullptr;
+static void hook_aias_complete(id self, SEL cmd, NSURLSession* session, NSURLSessionTask* task,
+                               NSError* error) {
+  NSURL* url = task.originalRequest.URL;
+  if (url_is_gsa_host(url.absoluteString) && error) {
+    logf("AIASSession GSA transport error=%ld", static_cast<long>(error.code));
+  }
+  if (orig_aias_complete) orig_aias_complete(self, cmd, session, task, error);
+}
+
 static id hook_aias_request_with_url(id self, SEL _cmd, id url, id data, id clientInfo,
                                      id proxiedClientInfo, id companionClientInfo,
                                      id teamId, id clientId, id additionalHeaders) {
@@ -4581,6 +4622,12 @@ void install_all_hooks() {
       added += hook_method("AIASSession",
           "requestWithURL:data:clientInfo:proxiedClientInfo:companionClientInfo:appleITeamId:appleIClientId:additionalHeaders:",
           false, (IMP)hook_aias_request_with_url, (IMP*)&orig_aias_req_with_url);
+      added += hook_method("AIASSession", "URLSession:dataTask:didReceiveResponse:completionHandler:",
+          false, (IMP)hook_aias_response, (IMP*)&orig_aias_response);
+      added += hook_method("AIASSession", "URLSession:dataTask:didReceiveData:",
+          false, (IMP)hook_aias_data, (IMP*)&orig_aias_data);
+      added += hook_method("AIASSession", "URLSession:task:didCompleteWithError:",
+          false, (IMP)hook_aias_complete, (IMP*)&orig_aias_complete);
       added += hook_method("AKAppleIDPushHelperService", "_publicAPSToken", false, (IMP)hook_ak_public_aps_token, (IMP*)&orig_ak_public_aps_token);
       added += hook_method("AKAppleIDPushHelperService", "_shouldProcessPushMessage:withAccount:", false, (IMP)hook_ak_should_process_push, (IMP*)&orig_ak_should_process_push);
     }

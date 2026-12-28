@@ -44,7 +44,7 @@ CLI flags supported by `idroid-nacd`:
 | `/var/jb/tmp/nacd.log` (rotates to `.log.1` at 512 KB) | `idroid-nacd` operational log. |
 | `/var/jb/tmp/auth-compat.log` (rotates to `.log.1` at 512 KB) | `AuthCompat.dylib` trace log across hooked processes. |
 
-The current package avoids logging raw credentials, tokens, DSIDs, device GUIDs, and response or dialog text in these logs. Files are opened without following symlinks and restricted to mode `0600`. Logs can still contain operational metadata, such as endpoint paths and error codes, so inspect them locally before sharing. Logs left by versions before `0.4.3+carryseed3` may contain raw identifiers or error descriptions; upgrading does not erase those older files or their rotated copies.
+The current package avoids logging raw credentials, tokens, DSIDs, device GUIDs, and response or dialog text in these logs. For GSA requests, `auth-compat.log` records HTTP status, numeric GrandSlam `Response.Status.ec` when a complete property list arrives in one data chunk, and numeric transport error codes. It never writes those request or response bodies. Files are opened without following symlinks and restricted to mode `0600`. Logs can still contain operational metadata, such as endpoint paths and error codes, so inspect them locally before sharing. Logs left by versions before `0.4.3+carryseed3` may contain raw identifiers or error descriptions; upgrading does not erase those older files or their rotated copies.
 | `/var/jb/tmp/.run-auth-selftest` | Touching this file before boot triggers `idroid-auth-selftest` 12s after `idroid-anisetted` starts (writes `/var/jb/tmp/auth-selftest.log`). |
 
 ## Optional Fallback: macOS Loopback NAC Relay
